@@ -175,6 +175,26 @@ class TestAPI(unittest.TestCase):
         self.assertIn("proxies:", text)
         self.assertIn("rules:", text)
 
+    def test_11_static(self):
+        html = self._get_text("/")
+        self.assertIn("SBM", html)
+        js = self._get_text("/app.js")
+        self.assertIn("loadOverview", js)
+        css = self._get_text("/style.css")
+        self.assertIn("--panel", css)
+
+    def test_12_scheduler_due(self):
+        from sbm.db import now
+        store = self.server.store
+        sub = store.create_sub("定时订阅", "http://127.0.0.1:1/x", interval_min=60)
+        due = [s["id"] for s in store.due_subs()]
+        self.assertIn(sub["id"], due)  # 从未更新过 → 到期
+        store.db.execute("UPDATE subs SET last_update=? WHERE id=?",
+                         (now(), sub["id"]))
+        due = [s["id"] for s in store.due_subs()]
+        self.assertNotIn(sub["id"], due)  # 刚更新过 → 未到期
+        store.delete_sub(sub["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

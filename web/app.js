@@ -1,0 +1,484 @@
+/* SBM 订阅节点管理器 - 前端逻辑（原生 JS，无依赖） */
+"use strict";
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => document.querySelectorAll(sel);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const NODE_LIMIT = 200;
+const state = {
+  subs: [], regions: [], exports: [], settings: null, defaultRules: [],
+  nodes: [], offset: 0, hasMore: false,
+  selected: new Set(), expSubSel: new Set(), testing: false,
+};
+
+/* ---------------- 基础 ---------------- */
+async function api(method, path, body) {
+  try {
+    const opt = { method, headers: {} };
+    if (body !== undefined) {
+      opt.headers["Content-Type"] = "application/json";
+      opt.body = JSON.stringify(body);
+    }
+    const resp = await fetch(path, opt);
+    const j = await resp.json();
+    if (!j.ok) {
+      toast(j.error || `HTTP ${resp.status}`, "err");
+      return null;
+    }
+    return j.data;
+  } catch (e) {
+    toast("请求失败: " + e.message, "err");
+    return null;
+  }
+}
+
+function toast(msg, type = "ok") {
+  const el = document.createElement("div");
+  el.className = `toast-item ${type}`;
+  el.textContent = msg;
+  $("#toast").appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+function fmtRules(list) {
+  return (list || []).join("\n");
+}
+
+/* ---------------- 概览 ---------------- */
+async function loadOverview() {
+  const d = await api("GET", "/api/overview");
+  if (!d) return;
+  const html = `
+    <span class="stat">订阅 <b>${d.subs}</b>（远程 ${d.remote_subs} / 手动 ${d.manual_subs}）</span>
+    <span class="stat">节点 <b>${d.nodes}</b></span>
+    <span class="stat">✅ 存活 <b>${d.alive}</b></span>
+    <span class="stat">❌ 失效 <b>${d.dead}</b></span>
+    <span class="stat">❔ 未测 <b>${d.unknown}</b></span>
+    <span class="stat">🌍 地区 <b>${d.regions}</b></span>`;
+  $("#stats").innerHTML = html;
+}
+
+/* ---------------- 订阅 ---------------- */
+async function loadSubs() {
+  const d = await api("GET", "/api/subs");
+  if (!d) return;
+  state.subs = d;
+  renderSubs();
+  renderSubOptions();
+}
+
+function renderSubs() {
+  const tbody = $("#subs-tbody");
+  $("#subs-empty").style.display = state.subs.length ? "none" : "";
+  tbody.innerHTML = state.subs.map((s) => {
+    const kind = s.kind === "manual" ? "手动" : "远程";
+    const interval = s.interval_min > 0 ? `每 ${s.interval_min} 分钟` : "手动";
+    const statusCls = s.last_status.startsWith("ok") ? "ok" : (s.last_status ? "err" : "muted");
+    return `<tr>
+      <td>${s.id}</td>
+      <td>${esc(s.name)}</td>
+      <td><span class="badge proto">${kind}</span></td>
+      <td>${interval}</td>
+      <td><b>${s.node_count}</b></td>
+      <td>${esc(s.last_update || "—")}</td>
+      <td class="grow" title="${esc(s.last_status)}"><span style="color:${statusCls === "ok" ? "var(--ok)" : statusCls === "err" ? "var(--bad)" : "var(--muted)"}">${esc(s.last_status || "未更新")}</span></td>
+      <td class="actions">
+        ${s.kind !== "manual" ? `<button class="small" onclick="refreshSub(${s.id})">更新</button>` : ""}
+        <button class="small" onclick="editSub(${s.id})">编辑</button>
+        <button class="small danger" onclick="delSub(${s.id}, '${esc(s.name)}')">删除</button>
+      </td>
+    </tr>`;
+  }).join("");
+}
+
+function renderSubOptions() {
+  const cur1 = $("#f-sub").value, cur2 = state.expSubSel;
+  $("#f-sub").innerHTML = `<option value="">全部订阅</option>` +
+    state.subs.map((s) => `<option value="${s.id}" ${String(s.id) === cur1 ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+  const chips = state.subs.map((s) =>
+    `<span class="chip ${cur2.has(s.id) ? "on" : ""}" onclick="toggleExpSub(${s.id})">${esc(s.name)}</span>`).join("");
+  $("#exp-subs").innerHTML = chips || `<span class="lbl">（无订阅 = 全部节点）</span>`;
+}
+
+window.toggleExpSub = (id) => {
+  state.expSubSel.has(id) ? state.expSubSel.delete(id) : state.expSubSel.add(id);
+  renderSubOptions();
+};
+
+async function addSub() {
+  const url = $("#sub-url").value.trim();
+  const name = $("#sub-name").value.trim();
+  const interval = parseInt($("#sub-interval").value, 10) || 0;
+  if (!url) return toast("请填写订阅链接", "err");
+  const d = await api("POST", "/api/subs", { name, url, interval_min: interval });
+  if (d) {
+    toast("已添加，正在后台拉取…");
+    $("#sub-url").value = ""; $("#sub-name").value = "";
+    loadSubs(); loadOverview();
+  }
+}
+
+window.refreshSub = async (id) => {
+  toast("正在拉取订阅…");
+  const d = await api("POST", `/api/subs/${id}/refresh`);
+  loadSubs(); loadNodes(true); loadOverview();
+  if (d) toast(d.message || "更新完成", d.ok ? "ok" : "err");
+};
+
+window.editSub = async (id) => {
+  const sub = state.subs.find((s) => s.id === id);
+  if (!sub) return;
+  const name = prompt("订阅名称：", sub.name);
+  if (name === null) return;
+  const url = sub.kind === "manual" ? null : prompt("订阅 URL：", sub.url);
+  if (url === null) return;
+  const interval = sub.kind === "manual" ? null : prompt("自动更新间隔（分钟，0 = 手动）：", String(sub.interval_min));
+  if (interval === null) return;
+  const enabled = confirm("启用该订阅？（确定 = 启用，取消 = 停用）");
+  const body = { name, enabled };
+  if (url !== null) body.url = url;
+  if (interval !== null) body.interval_min = parseInt(interval, 10) || 0;
+  const d = await api("PATCH", `/api/subs/${id}`, body);
+  if (d) { toast("已保存"); loadSubs(); }
+};
+
+window.delSub = async (id, name) => {
+  if (!confirm(`删除订阅「${name}」及其全部节点？`)) return;
+  const d = await api("DELETE", `/api/subs/${id}`);
+  if (d !== null) { toast("已删除"); loadSubs(); loadNodes(true); loadOverview(); loadExports(); }
+};
+
+async function importNodes() {
+  const content = $("#import-content").value.trim();
+  if (!content) return toast("请粘贴节点内容", "err");
+  const name = $("#import-name").value.trim() || "手动导入";
+  const d = await api("POST", "/api/subs/import", { content, name });
+  if (d) {
+    toast(`导入成功：新增 ${d.added} 个节点`);
+    $("#import-content").value = ""; $("#import-name").value = "";
+    loadSubs(); loadNodes(true); loadOverview();
+  }
+}
+
+/* ---------------- 节点 ---------------- */
+async function loadNodes(reset = true) {
+  if (reset) { state.offset = 0; state.nodes = []; }
+  const p = new URLSearchParams();
+  const subId = $("#f-sub").value, region = $("#f-region").value,
+    alive = $("#f-alive").value, hidden = $("#f-hidden").value,
+    order = $("#f-order").value, q = $("#f-q").value.trim();
+  if (subId) p.set("sub_id", subId);
+  if (region) p.set("region", region);
+  if (alive) p.set("alive", alive);
+  if (hidden) p.set("hidden", hidden);
+  if (q) p.set("q", q);
+  p.set("order", order);
+  p.set("limit", NODE_LIMIT);
+  p.set("offset", state.offset);
+  const d = await api("GET", "/api/nodes?" + p.toString());
+  if (!d) return;
+  state.nodes = reset ? d : state.nodes.concat(d);
+  state.hasMore = d.length === NODE_LIMIT;
+  renderNodes();
+}
+
+function latencyBadge(n) {
+  if (n.alive !== 1) return '<span class="badge unknown">—</span>';
+  const cls = n.latency < 200 ? "latency-ok" : n.latency < 800 ? "latency-mid" : "latency-bad";
+  return `<span class="badge ${cls}">${n.latency}ms</span>`;
+}
+
+function aliveBadge(n) {
+  if (n.alive === 1) return '<span class="badge alive">存活</span>';
+  if (n.alive === -1) return '<span class="badge dead">失效</span>';
+  return '<span class="badge unknown">未测试</span>';
+}
+
+function renderNodes() {
+  const tbody = $("#nodes-tbody");
+  $("#nodes-empty").style.display = state.nodes.length ? "none" : "";
+  $("#btn-more").style.display = state.hasMore ? "" : "none";
+  tbody.innerHTML = state.nodes.map((n) => {
+    const checked = state.selected.has(n.id) ? "checked" : "";
+    const addr = n.hidden ? `<s>${esc(n.host)}:${n.port}</s>` : `${esc(n.host)}:${n.port}`;
+    return `<tr data-id="${n.id}" ${n.hidden ? 'style="opacity:.5"' : ""}>
+      <td><input type="checkbox" class="row-sel" ${checked} onchange="toggleSel(${n.id}, this.checked)"></td>
+      <td><div class="name-cell">${n.flag || "🌐"} ${esc(n.name)}</div></td>
+      <td><span class="badge proto">${n.protocol}</span></td>
+      <td title="${esc(n.host)}:${n.port}">${addr}</td>
+      <td>${n.region ? `${n.flag} ${esc(n.region)}` : "—"}</td>
+      <td>${latencyBadge(n)}</td>
+      <td>${aliveBadge(n)}</td>
+      <td>${esc(n.sub_name || "")}</td>
+      <td>${esc(n.last_test || "—")}</td>
+      <td class="actions">
+        <button class="small" onclick="renameNode(${n.id})">改名</button>
+        <button class="small" onclick="hideNode(${n.id}, ${n.hidden ? 0 : 1})">${n.hidden ? "显示" : "隐藏"}</button>
+        <button class="small danger" onclick="delNode(${n.id})">删除</button>
+      </td>
+    </tr>`;
+  }).join("");
+}
+
+window.toggleSel = (id, on) => { on ? state.selected.add(id) : state.selected.delete(id); };
+
+$("#sel-all").addEventListener("change", (e) => {
+  const on = e.target.checked;
+  state.nodes.forEach((n) => on ? state.selected.add(n.id) : state.selected.delete(n.id));
+  $$(".row-sel").forEach((c) => { c.checked = on; });
+});
+
+window.renameNode = async (id) => {
+  const n = state.nodes.find((x) => x.id === id);
+  const name = prompt("节点名称：", n ? n.name : "");
+  if (name === null || !name.trim()) return;
+  const d = await api("PATCH", `/api/nodes/${id}`, { name: name.trim() });
+  if (d) { toast("已改名"); loadNodes(false); loadOverview(); }
+};
+
+window.hideNode = async (id, hidden) => {
+  const d = await api("PATCH", `/api/nodes/${id}`, { hidden: !!hidden });
+  if (d) { loadNodes(false); }
+};
+
+window.delNode = async (id) => {
+  if (!confirm("删除该节点？")) return;
+  const d = await api("DELETE", `/api/nodes/${id}`);
+  if (d !== null) { state.selected.delete(id); loadNodes(false); loadOverview(); }
+};
+
+function selectedIds() { return [...state.selected]; }
+
+async function batch(action, confirmMsg) {
+  const ids = selectedIds();
+  if (!ids.length) return toast("请先勾选节点", "err");
+  if (confirmMsg && !confirm(confirmMsg)) return;
+  const d = await api("POST", "/api/nodes/batch", { ids, action });
+  if (d) {
+    toast("操作完成");
+    state.selected.clear(); $("#sel-all").checked = false;
+    loadNodes(true); loadOverview();
+  }
+}
+
+/* ---------------- 测活 ---------------- */
+async function startTest(body, label) {
+  if (state.testing) return;
+  const d = await api("POST", "/api/test", body);
+  if (!d) return;
+  state.testing = true;
+  $("#test-progress").hidden = false;
+  toast(`开始测试（共 ${d.total} 个节点）`);
+  pollTest();
+}
+
+function pollTest() {
+  const timer = setInterval(async () => {
+    const d = await api("GET", "/api/test/status");
+    if (!d) { clearInterval(timer); return; }
+    const pct = d.total ? Math.round((d.done / d.total) * 100) : 100;
+    $("#test-bar-fill").style.width = pct + "%";
+    $("#test-bar-text").textContent =
+      `✅${d.alive} ❌${d.dead} 跳过${d.skipped} — ${d.done}/${d.total}`;
+    if (d.finished && !d.running) {
+      clearInterval(timer);
+      state.testing = false;
+      setTimeout(() => { $("#test-progress").hidden = true; }, 1500);
+      toast(`测试完成：存活 ${d.alive} / 失效 ${d.dead} / 跳过 ${d.skipped}`);
+      loadNodes(true); loadOverview();
+    }
+  }, 600);
+}
+
+/* ---------------- 导出 ---------------- */
+async function loadExports() {
+  const d = await api("GET", "/api/exports");
+  if (!d) return;
+  state.exports = d;
+  renderExports();
+}
+
+function subLink(token) { return `${location.origin}/sub/${token}`; }
+
+function renderExports() {
+  const box = $("#exports-list");
+  $("#exports-empty").style.display = state.exports.length ? "none" : "";
+  box.innerHTML = state.exports.map((e) => {
+    const subsTxt = e.include_subs && e.include_subs !== "[]"
+      ? JSON.parse(e.include_subs).length + " 个订阅" : "全部订阅";
+    const filters = [
+      subsTxt,
+      e.alive_only ? "仅存活" : "全部状态",
+      e.name_filter ? `含“${esc(e.name_filter)}”` : "",
+      e.regions && e.regions !== "[]" ? JSON.parse(e.regions).join("/") : "",
+    ].filter(Boolean).join(" · ");
+    return `<div class="export-item">
+      <b>${esc(e.name)}</b>
+      <span class="badge proto">${e.target}</span>
+      <span class="lbl">${esc(filters)}</span>
+      <div class="link-box" title="${subLink(e.token)}">${subLink(e.token)}</div>
+      <button class="small" onclick="copyLink('${e.token}')">复制链接</button>
+      <button class="small" onclick="previewExport('${e.token}', '${esc(e.name)}')">预览</button>
+      <button class="small danger" onclick="delExport('${e.token}', '${esc(e.name)}')">删除</button>
+    </div>`;
+  }).join("");
+}
+
+window.copyLink = async (token) => {
+  const link = subLink(token);
+  try {
+    await navigator.clipboard.writeText(link);
+    toast("链接已复制");
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = link; document.body.appendChild(ta);
+    ta.select(); document.execCommand("copy"); ta.remove();
+    toast("链接已复制");
+  }
+};
+
+window.previewExport = async (token, name) => {
+  try {
+    const resp = await fetch(`/sub/${token}`);
+    const text = await resp.text();
+    $("#preview-title").textContent = `预览：${name}（${token}）`;
+    $("#preview-content").textContent = text.length > 100000
+      ? text.slice(0, 100000) + "\n…（已截断）" : text;
+    $("#preview-dialog").showModal();
+  } catch (e) {
+    toast("预览失败: " + e.message, "err");
+  }
+};
+
+window.delExport = async (token, name) => {
+  if (!confirm(`删除导出配置「${name}」？已分发的链接将失效。`)) return;
+  const d = await api("DELETE", `/api/exports/${token}`);
+  if (d !== null) { toast("已删除"); loadExports(); }
+};
+
+async function createExport() {
+  const body = {
+    name: $("#exp-name").value.trim() || "我的订阅",
+    target: $("#exp-target").value,
+    include_subs: [...state.expSubSel],
+    alive_only: $("#exp-alive-only").checked,
+    include_hidden: $("#exp-include-hidden").checked,
+    name_filter: $("#exp-name-filter").value.trim(),
+    regions: $("#exp-regions").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean),
+  };
+  const d = await api("POST", "/api/exports", body);
+  if (d) {
+    toast("导出配置已创建");
+    $("#exp-name").value = ""; state.expSubSel.clear();
+    $("#exp-alive-only").checked = false; $("#exp-include-hidden").checked = false;
+    $("#exp-name-filter").value = ""; $("#exp-regions").value = "";
+    renderSubOptions(); loadExports();
+  }
+}
+
+/* ---------------- 设置 ---------------- */
+async function loadSettings() {
+  const d = await api("GET", "/api/settings");
+  if (!d) return;
+  state.settings = d.settings;
+  state.defaultRules = d.default_rules;
+  $("#app-ver").textContent = "v" + d.version;
+  $("#default-rules").textContent = d.default_rules.join("\n");
+  const s = d.settings;
+  const textKeys = ["fetch_ua", "fetch_timeout", "test_timeout", "test_concurrency",
+    "listen_host", "listen_port", "clash.port", "clash.socks_port",
+    "clash.mode", "clash.log_level", "clash.external_controller"];
+  for (const k of textKeys) {
+    const el = $(`#s-${k.replace(/\./g, "\\.")}`);
+    if (el) el.value = s[k];
+  }
+  $("#s-clash\\.prepend_rules").value = fmtRules(s["clash.prepend_rules"]);
+  $("#s-clash\\.append_rules").value = fmtRules(s["clash.append_rules"]);
+  $("#s-dedup_enabled").checked = !!s["dedup_enabled"];
+  $("#s-remove_stale").checked = !!s["remove_stale"];
+  $("#s-clash\\.allow_lan").checked = !!s["clash.allow_lan"];
+  $("#s-clash\\.dns_enable").checked = !!s["clash.dns_enable"];
+}
+
+async function saveSettings() {
+  const patch = {};
+  ["fetch_ua", "fetch_timeout", "test_timeout", "test_concurrency", "listen_host",
+    "listen_port", "clash.port", "clash.socks_port", "clash.mode",
+    "clash.log_level", "clash.external_controller"].forEach((k) => {
+    const el = $(`#s-${k.replace(/\./g, "\\.")}`);
+    if (el) patch[k] = el.value.trim();
+  });
+  const numKeys = ["fetch_timeout", "test_timeout", "test_concurrency", "listen_port",
+    "clash.port", "clash.socks_port"];
+  numKeys.forEach((k) => { patch[k] = Number(patch[k]) || 0; });
+  patch["clash.prepend_rules"] = $("#s-clash\\.prepend_rules").value;
+  patch["clash.append_rules"] = $("#s-clash\\.append_rules").value;
+  patch["dedup_enabled"] = $("#s-dedup_enabled").checked;
+  patch["remove_stale"] = $("#s-remove_stale").checked;
+  patch["clash.allow_lan"] = $("#s-clash\\.allow_lan").checked;
+  patch["clash.dns_enable"] = $("#s-clash\\.dns_enable").checked;
+  const d = await api("PUT", "/api/settings", patch);
+  if (d) toast("设置已保存（监听地址/端口重启后生效）");
+}
+
+/* ---------------- 地区 ---------------- */
+async function loadRegions() {
+  const d = await api("GET", "/api/regions");
+  if (!d) return;
+  state.regions = d;
+  const cur = $("#f-region").value;
+  $("#f-region").innerHTML = `<option value="">全部地区</option>` +
+    d.map((r) => `<option value="${esc(r.region)}" ${r.region === cur ? "selected" : ""}>${r.flag} ${esc(r.region)} (${r.c})</option>`).join("");
+}
+
+/* ---------------- 标签页 ---------------- */
+function switchTab(name) {
+  $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  $$(".tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + name));
+  if (name === "subs") { loadSubs(); }
+  if (name === "nodes") { loadSubs(); loadRegions(); loadNodes(true); }
+  if (name === "exports") { loadSubs(); loadExports(); }
+  if (name === "settings") { loadSettings(); }
+  loadOverview();
+}
+
+/* ---------------- 绑定 ---------------- */
+$("#tabs").addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (btn) switchTab(btn.dataset.tab);
+});
+$("#btn-add-sub").addEventListener("click", addSub);
+$("#sub-url").addEventListener("keydown", (e) => { if (e.key === "Enter") addSub(); });
+$("#btn-import").addEventListener("click", importNodes);
+$("#btn-apply-filter").addEventListener("click", () => loadNodes(true));
+$("#f-q").addEventListener("keydown", (e) => { if (e.key === "Enter") loadNodes(true); });
+["f-sub", "f-region", "f-alive", "f-hidden", "f-order"].forEach((id) =>
+  $("#" + id).addEventListener("change", () => loadNodes(true)));
+$("#btn-more").addEventListener("click", () => { state.offset += NODE_LIMIT; loadNodes(false); });
+$("#btn-test-all").addEventListener("click", () => startTest({ all: true }, null));
+$("#btn-test-sel").addEventListener("click", () => {
+  const ids = selectedIds();
+  if (!ids.length) return toast("请先勾选节点", "err");
+  startTest({ ids });
+});
+$("#btn-hide-sel").addEventListener("click", () => batch("hide"));
+$("#btn-unhide-sel").addEventListener("click", () => batch("unhide"));
+$("#btn-del-sel").addEventListener("click", () =>
+  batch("delete", `删除选中的 ${state.selected.size} 个节点？`));
+$("#btn-add-export").addEventListener("click", createExport);
+$("#btn-save-settings").addEventListener("click", saveSettings);
+
+/* 后台轮询：订阅状态与测活进度 */
+setInterval(() => {
+  if (document.visibilityState !== "visible") return;
+  const active = $(".tab.active");
+  if (!active) return;
+  if (active.id === "tab-subs") loadSubs();
+  if (state.testing) return; // 测试进度由 pollTest 刷新
+  if (active.id === "tab-nodes" || active.id === "tab-subs") loadOverview();
+}, 5000);
+
+/* 初始化 */
+switchTab("subs");

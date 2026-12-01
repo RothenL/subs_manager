@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SBM 订阅节点管理器</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">📡 SBM 订阅节点管理器 <span class="ver" id="app-ver"></span></div>
+  <div class="stats" id="stats"></div>
+</header>
+
+<nav id="tabs">
+  <button data-tab="subs" class="active">订阅</button>
+  <button data-tab="nodes">节点</button>
+  <button data-tab="exports">导出</button>
+  <button data-tab="settings">设置</button>
+</nav>
+
+<main>
+  <!-- ============ 订阅 ============ -->
+  <section id="tab-subs" class="tab active">
+    <div class="panel">
+      <h3>➕ 添加订阅</h3>
+      <div class="form-row">
+        <input id="sub-name" type="text" placeholder="名称（可选，默认取域名）">
+        <input id="sub-url" type="text" class="grow" placeholder="https://…（机场/自建订阅链接）">
+        <select id="sub-interval">
+          <option value="0">手动更新</option>
+          <option value="60">每 1 小时</option>
+          <option value="360">每 6 小时</option>
+          <option value="720">每 12 小时</option>
+          <option value="1440" selected>每天</option>
+          <option value="10080">每周</option>
+        </select>
+        <button id="btn-add-sub" class="primary">添加</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>📥 手动导入节点</h3>
+      <textarea id="import-content" rows="4"
+        placeholder="粘贴节点链接（每行一个 ss:// vmess:// vless:// trojan:// hy2:// …），或整段 base64 订阅 / Clash YAML"></textarea>
+      <div class="form-row">
+        <input id="import-name" type="text" placeholder="导入到新订阅：名称（可选）">
+        <button id="btn-import" class="primary">解析并导入</button>
+      </div>
+      <div class="hint">支持自动识别：URI 列表、base64 编码订阅、Clash YAML（proxies）、sing-box JSON（outbounds）</div>
+    </div>
+
+    <div class="panel">
+      <h3>📋 订阅列表</h3>
+      <table class="table">
+        <thead>
+          <tr><th>ID</th><th>名称</th><th>类型</th><th>自动更新</th><th>节点数</th>
+              <th>上次更新</th><th>状态</th><th class="grow">操作</th></tr>
+        </thead>
+        <tbody id="subs-tbody"></tbody>
+      </table>
+      <div id="subs-empty" class="empty">暂无订阅</div>
+    </div>
+  </section>
+
+  <!-- ============ 节点 ============ -->
+  <section id="tab-nodes" class="tab">
+    <div class="panel">
+      <div class="form-row wrap">
+        <select id="f-sub"><option value="">全部订阅</option></select>
+        <select id="f-region"><option value="">全部地区</option></select>
+        <select id="f-alive">
+          <option value="">全部状态</option>
+          <option value="1">✅ 存活</option>
+          <option value="-1">❌ 失效</option>
+          <option value="0">❔ 未测试</option>
+        </select>
+        <select id="f-hidden">
+          <option value="">含隐藏</option>
+          <option value="0">仅可见</option>
+          <option value="1">仅隐藏</option>
+        </select>
+        <select id="f-order">
+          <option value="id">按添加</option>
+          <option value="latency">按延迟</option>
+          <option value="name">按名称</option>
+        </select>
+        <input id="f-q" type="text" placeholder="搜索名称/地址…" class="grow">
+        <button id="btn-apply-filter" class="primary">筛选</button>
+      </div>
+      <div class="toolbar">
+        <button id="btn-test-all">🚀 测试全部</button>
+        <button id="btn-test-sel">测试选中</button>
+        <button id="btn-hide-sel">隐藏选中</button>
+        <button id="btn-unhide-sel">取消隐藏</button>
+        <button id="btn-del-sel" class="danger">删除选中</button>
+        <div class="progress" id="test-progress" hidden>
+          <div class="bar"><div id="test-bar-fill"></div></div>
+          <span id="test-bar-text"></span>
+        </div>
+      </div>
+      <table class="table">
+        <thead>
+          <tr><th><input type="checkbox" id="sel-all"></th><th>名称</th><th>协议</th>
+              <th>服务器</th><th>地区</th><th>延迟</th><th>状态</th><th>来源</th><th>最近测试</th>
+              <th class="grow">操作</th></tr>
+        </thead>
+        <tbody id="nodes-tbody"></tbody>
+      </table>
+      <div id="nodes-empty" class="empty">暂无节点，请先添加订阅或手动导入</div>
+      <div class="center"><button id="btn-more" hidden>加载更多</button></div>
+      <div class="hint">💡 hysteria / hysteria2 / tuic 为 UDP 协议，无法通过 TCP 测活，始终保持"未测试"状态</div>
+    </div>
+  </section>
+
+  <!-- ============ 导出 ============ -->
+  <section id="tab-exports" class="tab">
+    <div class="panel">
+      <h3>➕ 新建导出配置</h3>
+      <div class="form-row">
+        <input id="exp-name" type="text" placeholder="配置名称">
+        <select id="exp-target">
+          <option value="clash">Clash / mihomo (YAML)</option>
+          <option value="base64">Base64 订阅（通用）</option>
+          <option value="v2ray">V2Ray 订阅（base64）</option>
+          <option value="singbox">sing-box (JSON)</option>
+        </select>
+        <button id="btn-add-export" class="primary">创建</button>
+      </div>
+      <div class="form-row wrap">
+        <span class="lbl">包含订阅：</span><span id="exp-subs" class="chips"></span>
+        <label class="chk"><input type="checkbox" id="exp-alive-only"> 仅存活节点</label>
+        <label class="chk"><input type="checkbox" id="exp-include-hidden"> 包含已隐藏节点</label>
+        <input id="exp-name-filter" type="text" placeholder="名称包含筛选（可选）">
+        <input id="exp-regions" type="text" placeholder="地区筛选：香港,日本（可选）">
+      </div>
+    </div>
+    <div class="panel">
+      <h3>🔗 我的订阅链接</h3>
+      <div id="exports-list"></div>
+      <div id="exports-empty" class="empty">暂无导出配置</div>
+      <div class="hint">把链接填入 Clash / V2RayN / sing-box 等客户端即可使用；链接后加 <code>?target=clash</code> 可临时切换格式</div>
+    </div>
+  </section>
+
+  <!-- ============ 设置 ============ -->
+  <section id="tab-settings" class="tab">
+    <div class="panel">
+      <h3>⚙️ 通用</h3>
+      <div class="grid">
+        <label>订阅拉取 UA<input id="s-fetch_ua" type="text"></label>
+        <label>拉取超时（秒）<input id="s-fetch_timeout" type="number" min="3" max="120"></label>
+        <label>测活超时（秒）<input id="s-test_timeout" type="number" step="0.5" min="0.5" max="30"></label>
+        <label>测活并发数<input id="s-test_concurrency" type="number" min="1" max="128"></label>
+        <label>监听地址<input id="s-listen_host" type="text" title="127.0.0.1 仅本机；0.0.0.0 局域网可访问"></label>
+        <label>监听端口<input id="s-listen_port" type="number" min="1" max="65535"></label>
+        <label class="chk"><input type="checkbox" id="s-dedup_enabled"> 全局去重（跨订阅跳过相同节点）</label>
+        <label class="chk"><input type="checkbox" id="s-remove_stale"> 订阅更新时移除已消失节点</label>
+      </div>
+      <div class="hint">监听地址/端口修改保存后需重启程序生效</div>
+    </div>
+
+    <div class="panel">
+      <h3>🧩 Clash 导出模板</h3>
+      <div class="grid">
+        <label>HTTP 混合端口<input id="s-clash.port" type="number"></label>
+        <label>SOCKS 端口<input id="s-clash.socks_port" type="number"></label>
+        <label>运行模式
+          <select id="s-clash.mode"><option value="rule">rule 规则</option><option value="global">global 全局</option><option value="direct">direct 直连</option></select>
+        </label>
+        <label>日志等级
+          <select id="s-clash.log_level"><option>info</option><option>warning</option><option>error</option><option>debug</option><option>silent</option></select>
+        </label>
+        <label>外部控制器<input id="s-clash.external_controller" type="text"></label>
+        <label class="chk"><input type="checkbox" id="s-clash.allow_lan"> 允许局域网</label>
+        <label class="chk"><input type="checkbox" id="s-clash.dns_enable"> 启用 DNS (fake-ip)</label>
+      </div>
+      <h4>前置规则（排在最前，优先匹配）</h4>
+      <textarea id="s-clash.prepend_rules" rows="4" placeholder="每行一条，如：DOMAIN-SUFFIX,corp.cn,DIRECT"></textarea>
+      <h4>后置规则（排在默认规则之后、MATCH 之前）</h4>
+      <textarea id="s-clash.append_rules" rows="4" placeholder="每行一条"></textarea>
+      <details>
+        <summary>查看内置默认规则</summary>
+        <pre id="default-rules" class="pre"></pre>
+      </details>
+      <div class="form-row end">
+        <button id="btn-save-settings" class="primary">保存设置</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="preview-dialog">
+  <div class="dlg-head"><b id="preview-title">预览</b>
+    <button onclick="document.getElementById('preview-dialog').close()">✕</button></div>
+  <pre id="preview-content" class="pre"></pre>
+</dialog>
+
+<div id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
