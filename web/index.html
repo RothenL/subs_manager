@@ -3,27 +3,37 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SBM 订阅节点管理器</title>
+  <title>SBM // NODE CONTROL</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header>
-  <div class="brand">📡 SBM 订阅节点管理器 <span class="ver" id="app-ver"></span></div>
-  <div class="stats" id="stats"></div>
+<div class="fx-grid"></div>
+<div class="fx-glow"></div>
+<div class="fx-scan"></div>
+
+<header class="hud">
+  <div class="brand">
+    <div class="logo">◈</div>
+    <div class="brand-text">
+      <h1>SBM<span class="slash">//</span>NODE<span class="slash">_</span>CONTROL</h1>
+      <div class="sub">SUBSCRIPTION &amp; NODE MANAGER <span id="app-ver" class="ver"></span></div>
+    </div>
+  </div>
+  <div class="hud-stats" id="stats"></div>
 </header>
 
-<nav id="tabs">
-  <button data-tab="subs" class="active">订阅</button>
-  <button data-tab="nodes">节点</button>
-  <button data-tab="exports">导出</button>
-  <button data-tab="settings">设置</button>
+<nav class="tabs" id="tabs">
+  <button data-tab="subs" class="active"><i>01</i>订阅<span class="glow"></span></button>
+  <button data-tab="nodes"><i>02</i>节点<span class="glow"></span></button>
+  <button data-tab="exports"><i>03</i>导出<span class="glow"></span></button>
+  <button data-tab="settings"><i>04</i>设置<span class="glow"></span></button>
 </nav>
 
 <main>
   <!-- ============ 订阅 ============ -->
   <section id="tab-subs" class="tab active">
     <div class="panel">
-      <h3>➕ 添加订阅</h3>
+      <h3><span class="mark"></span>添加订阅</h3>
       <div class="form-row">
         <input id="sub-name" type="text" placeholder="名称（可选，默认取域名）">
         <input id="sub-url" type="text" class="grow" placeholder="https://…（机场/自建订阅链接）">
@@ -40,7 +50,7 @@
     </div>
 
     <div class="panel">
-      <h3>📥 手动导入节点</h3>
+      <h3><span class="mark"></span>手动导入节点</h3>
       <textarea id="import-content" rows="4"
         placeholder="粘贴节点链接（每行一个 ss:// vmess:// vless:// trojan:// hy2:// …），或整段 base64 订阅 / Clash YAML"></textarea>
       <div class="form-row">
@@ -51,15 +61,15 @@
     </div>
 
     <div class="panel">
-      <h3>📋 订阅列表</h3>
+      <h3><span class="mark"></span>订阅列表</h3>
       <table class="table">
         <thead>
           <tr><th>ID</th><th>名称</th><th>类型</th><th>自动更新</th><th>节点数</th>
-              <th>上次更新</th><th>状态</th><th class="grow">操作</th></tr>
+              <th>上次更新</th><th class="grow">状态</th><th>操作</th></tr>
         </thead>
         <tbody id="subs-tbody"></tbody>
       </table>
-      <div id="subs-empty" class="empty">暂无订阅</div>
+      <div id="subs-empty" class="empty">// 暂无订阅</div>
     </div>
   </section>
 
@@ -71,9 +81,9 @@
         <select id="f-region"><option value="">全部地区</option></select>
         <select id="f-alive">
           <option value="">全部状态</option>
-          <option value="1">✅ 存活</option>
-          <option value="-1">❌ 失效</option>
-          <option value="0">❔ 未测试</option>
+          <option value="1">● 存活</option>
+          <option value="-1">○ 失效</option>
+          <option value="0">◌ 未测试</option>
         </select>
         <select id="f-hidden">
           <option value="">含隐藏</option>
@@ -89,7 +99,7 @@
         <button id="btn-apply-filter" class="primary">筛选</button>
       </div>
       <div class="toolbar">
-        <button id="btn-test-all">🚀 测试全部</button>
+        <button id="btn-test-all" class="primary">⟐ 测试全部</button>
         <button id="btn-test-sel">测试选中</button>
         <button id="btn-hide-sel">隐藏选中</button>
         <button id="btn-unhide-sel">取消隐藏</button>
@@ -103,20 +113,20 @@
         <thead>
           <tr><th><input type="checkbox" id="sel-all"></th><th>名称</th><th>协议</th>
               <th>服务器</th><th>地区</th><th>延迟</th><th>状态</th><th>来源</th><th>最近测试</th>
-              <th class="grow">操作</th></tr>
+              <th>操作</th></tr>
         </thead>
         <tbody id="nodes-tbody"></tbody>
       </table>
-      <div id="nodes-empty" class="empty">暂无节点，请先添加订阅或手动导入</div>
+      <div id="nodes-empty" class="empty">// 暂无节点，请先添加订阅或手动导入</div>
       <div class="center"><button id="btn-more" hidden>加载更多</button></div>
-      <div class="hint">💡 hysteria / hysteria2 / tuic 为 UDP 协议，无法通过 TCP 测活，始终保持"未测试"状态</div>
+      <div class="hint">※ hysteria / hysteria2 / tuic 为 UDP 协议，无法通过 TCP 测活，始终保持"未测试"状态</div>
     </div>
   </section>
 
   <!-- ============ 导出 ============ -->
   <section id="tab-exports" class="tab">
     <div class="panel">
-      <h3>➕ 新建导出配置</h3>
+      <h3><span class="mark"></span>新建导出配置</h3>
       <div class="form-row">
         <input id="exp-name" type="text" placeholder="配置名称">
         <select id="exp-target">
@@ -128,7 +138,7 @@
         <button id="btn-add-export" class="primary">创建</button>
       </div>
       <div class="form-row wrap">
-        <span class="lbl">包含订阅：</span><span id="exp-subs" class="chips"></span>
+        <span class="lbl">包含订阅</span><span id="exp-subs" class="chips"></span>
         <label class="chk"><input type="checkbox" id="exp-alive-only"> 仅存活节点</label>
         <label class="chk"><input type="checkbox" id="exp-include-hidden"> 包含已隐藏节点</label>
         <input id="exp-name-filter" type="text" placeholder="名称包含筛选（可选）">
@@ -136,17 +146,17 @@
       </div>
     </div>
     <div class="panel">
-      <h3>🔗 我的订阅链接</h3>
+      <h3><span class="mark"></span>我的订阅链接</h3>
       <div id="exports-list"></div>
-      <div id="exports-empty" class="empty">暂无导出配置</div>
-      <div class="hint">把链接填入 Clash / V2RayN / sing-box 等客户端即可使用；链接后加 <code>?target=clash</code> 可临时切换格式</div>
+      <div id="exports-empty" class="empty">// 暂无导出配置</div>
+      <div class="hint">填入 Clash / V2RayN / sing-box 即可使用；链接后加 <code>?target=clash</code> 临时切换格式</div>
     </div>
   </section>
 
   <!-- ============ 设置 ============ -->
   <section id="tab-settings" class="tab">
     <div class="panel">
-      <h3>⚙️ 通用</h3>
+      <h3><span class="mark"></span>通用</h3>
       <div class="grid">
         <label>订阅拉取 UA<input id="s-fetch_ua" type="text"></label>
         <label>拉取超时（秒）<input id="s-fetch_timeout" type="number" min="3" max="120"></label>
@@ -161,7 +171,7 @@
     </div>
 
     <div class="panel">
-      <h3>🧩 Clash 导出模板</h3>
+      <h3><span class="mark"></span>Clash 导出模板</h3>
       <div class="grid">
         <label>HTTP 混合端口<input id="s-clash.port" type="number"></label>
         <label>SOCKS 端口<input id="s-clash.socks_port" type="number"></label>
@@ -175,9 +185,9 @@
         <label class="chk"><input type="checkbox" id="s-clash.allow_lan"> 允许局域网</label>
         <label class="chk"><input type="checkbox" id="s-clash.dns_enable"> 启用 DNS (fake-ip)</label>
       </div>
-      <h4>前置规则（排在最前，优先匹配）</h4>
+      <h4>前置规则 · PREPEND</h4>
       <textarea id="s-clash.prepend_rules" rows="4" placeholder="每行一条，如：DOMAIN-SUFFIX,corp.cn,DIRECT"></textarea>
-      <h4>后置规则（排在默认规则之后、MATCH 之前）</h4>
+      <h4>后置规则 · APPEND</h4>
       <textarea id="s-clash.append_rules" rows="4" placeholder="每行一条"></textarea>
       <details>
         <summary>查看内置默认规则</summary>

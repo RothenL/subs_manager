@@ -51,13 +51,14 @@ async function loadOverview() {
   const d = await api("GET", "/api/overview");
   if (!d) return;
   const html = `
-    <span class="stat">订阅 <b>${d.subs}</b>（远程 ${d.remote_subs} / 手动 ${d.manual_subs}）</span>
-    <span class="stat">节点 <b>${d.nodes}</b></span>
-    <span class="stat">✅ 存活 <b>${d.alive}</b></span>
-    <span class="stat">❌ 失效 <b>${d.dead}</b></span>
-    <span class="stat">❔ 未测 <b>${d.unknown}</b></span>
-    <span class="stat">🌍 地区 <b>${d.regions}</b></span>`;
+    <span class="stat">SUBSCRIPTIONS<b>${d.subs}</b></span>
+    <span class="stat">NODES<b>${d.nodes}</b></span>
+    <span class="stat ok">ONLINE<b>${d.alive}</b></span>
+    <span class="stat bad">OFFLINE<b>${d.dead}</b></span>
+    <span class="stat warn">UNTESTED<b>${d.unknown}</b></span>
+    <span class="stat">REGIONS<b>${d.regions}</b></span>`;
   $("#stats").innerHTML = html;
+  $$("#stats .stat b").forEach((b) => animateNumber(b, parseInt(b.textContent, 10) || 0));
 }
 
 /* ---------------- 订阅 ---------------- */
@@ -191,9 +192,9 @@ function latencyBadge(n) {
 }
 
 function aliveBadge(n) {
-  if (n.alive === 1) return '<span class="badge alive">存活</span>';
-  if (n.alive === -1) return '<span class="badge dead">失效</span>';
-  return '<span class="badge unknown">未测试</span>';
+  if (n.alive === 1) return '<span class="badge alive">● 存活</span>';
+  if (n.alive === -1) return '<span class="badge dead">○ 失效</span>';
+  return '<span class="badge unknown">◌ 未测试</span>';
 }
 
 function renderNodes() {
@@ -281,7 +282,7 @@ function pollTest() {
     const pct = d.total ? Math.round((d.done / d.total) * 100) : 100;
     $("#test-bar-fill").style.width = pct + "%";
     $("#test-bar-text").textContent =
-      `✅${d.alive} ❌${d.dead} 跳过${d.skipped} — ${d.done}/${d.total}`;
+      `ONLINE ${d.alive} · OFFLINE ${d.dead} · SKIP ${d.skipped} — ${d.done}/${d.total} · ${pct}%`;
     if (d.finished && !d.running) {
       clearInterval(timer);
       state.testing = false;
@@ -379,6 +380,12 @@ async function createExport() {
 }
 
 /* ---------------- 设置 ---------------- */
+/** 按设置键取对应表单元素（键中的点号需转义为 CSS 标识符） */
+function settingEl(key) {
+  const el = document.getElementById("s-" + key);
+  return el;
+}
+
 async function loadSettings() {
   const d = await api("GET", "/api/settings");
   if (!d) return;
@@ -391,15 +398,15 @@ async function loadSettings() {
     "listen_host", "listen_port", "clash.port", "clash.socks_port",
     "clash.mode", "clash.log_level", "clash.external_controller"];
   for (const k of textKeys) {
-    const el = $(`#s-${k.replace(/\./g, "\\.")}`);
+    const el = settingEl(k);
     if (el) el.value = s[k];
   }
-  $("#s-clash\\.prepend_rules").value = fmtRules(s["clash.prepend_rules"]);
-  $("#s-clash\\.append_rules").value = fmtRules(s["clash.append_rules"]);
-  $("#s-dedup_enabled").checked = !!s["dedup_enabled"];
-  $("#s-remove_stale").checked = !!s["remove_stale"];
-  $("#s-clash\\.allow_lan").checked = !!s["clash.allow_lan"];
-  $("#s-clash\\.dns_enable").checked = !!s["clash.dns_enable"];
+  settingEl("clash.prepend_rules").value = fmtRules(s["clash.prepend_rules"]);
+  settingEl("clash.append_rules").value = fmtRules(s["clash.append_rules"]);
+  settingEl("dedup_enabled").checked = !!s["dedup_enabled"];
+  settingEl("remove_stale").checked = !!s["remove_stale"];
+  settingEl("clash.allow_lan").checked = !!s["clash.allow_lan"];
+  settingEl("clash.dns_enable").checked = !!s["clash.dns_enable"];
 }
 
 async function saveSettings() {
@@ -407,18 +414,18 @@ async function saveSettings() {
   ["fetch_ua", "fetch_timeout", "test_timeout", "test_concurrency", "listen_host",
     "listen_port", "clash.port", "clash.socks_port", "clash.mode",
     "clash.log_level", "clash.external_controller"].forEach((k) => {
-    const el = $(`#s-${k.replace(/\./g, "\\.")}`);
+    const el = settingEl(k);
     if (el) patch[k] = el.value.trim();
   });
   const numKeys = ["fetch_timeout", "test_timeout", "test_concurrency", "listen_port",
     "clash.port", "clash.socks_port"];
   numKeys.forEach((k) => { patch[k] = Number(patch[k]) || 0; });
-  patch["clash.prepend_rules"] = $("#s-clash\\.prepend_rules").value;
-  patch["clash.append_rules"] = $("#s-clash\\.append_rules").value;
-  patch["dedup_enabled"] = $("#s-dedup_enabled").checked;
-  patch["remove_stale"] = $("#s-remove_stale").checked;
-  patch["clash.allow_lan"] = $("#s-clash\\.allow_lan").checked;
-  patch["clash.dns_enable"] = $("#s-clash\\.dns_enable").checked;
+  patch["clash.prepend_rules"] = settingEl("clash.prepend_rules").value;
+  patch["clash.append_rules"] = settingEl("clash.append_rules").value;
+  patch["dedup_enabled"] = settingEl("dedup_enabled").checked;
+  patch["remove_stale"] = settingEl("remove_stale").checked;
+  patch["clash.allow_lan"] = settingEl("clash.allow_lan").checked;
+  patch["clash.dns_enable"] = settingEl("clash.dns_enable").checked;
   const d = await api("PUT", "/api/settings", patch);
   if (d) toast("设置已保存（监听地址/端口重启后生效）");
 }
@@ -442,6 +449,52 @@ function switchTab(name) {
   if (name === "exports") { loadSubs(); loadExports(); }
   if (name === "settings") { loadSettings(); }
   loadOverview();
+}
+
+/* ---------------- 科技感动效 ---------------- */
+/** 标题打字机效果（仅首次） */
+function typewriter(el, text, speed = 55) {
+  let i = 0;
+  el.textContent = "";
+  const tick = () => {
+    if (i <= text.length) {
+      el.textContent = text.slice(0, i++);
+      setTimeout(tick, speed);
+    }
+  };
+  tick();
+}
+
+/** 数字平滑滚动到目标值 */
+function animateNumber(el, target) {
+  const from = parseInt(el.dataset.val || "0", 10);
+  el.dataset.val = target;
+  if (from === target) { el.textContent = target; return; }
+  const dur = 420, t0 = performance.now();
+  const step = (now) => {
+    const p = Math.min((now - t0) / dur, 1);
+    const eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = Math.round(from + (target - from) * eased);
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/** 时钟：在副标题右侧显示当前时间 */
+function mountClock() {
+  const sub = document.querySelector(".sub");
+  if (!sub || $("#hud-clock")) return;
+  const clk = document.createElement("span");
+  clk.id = "hud-clock";
+  clk.style.cssText = "color:var(--cyan);margin-left:10px;";
+  sub.appendChild(clk);
+  const update = () => {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    clk.textContent = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  };
+  update();
+  setInterval(update, 1000);
 }
 
 /* ---------------- 绑定 ---------------- */
@@ -481,4 +534,10 @@ setInterval(() => {
 }, 5000);
 
 /* 初始化 */
+mountClock();
+const brandTitle = document.querySelector(".brand-text h1");
+if (brandTitle) {
+  const full = brandTitle.textContent;
+  typewriter(brandTitle, full);
+}
 switchTab("subs");
