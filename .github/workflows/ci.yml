@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 测试 (Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        include:
+          # Windows 上额外跑一次，覆盖换行符与路径差异
+          - os: windows-latest
+            python-version: "3.13"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: 语法编译检查
+        run: python -m compileall -q sbm run.py
+
+      - name: 运行单元测试与 API 测试
+        run: python -m unittest discover -s tests -t . -v
+
+      - name: 前端 JS 语法检查
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: node --check web/app.js
+
+      - name: 启动冒烟测试
+        run: python scripts/smoke_test.py

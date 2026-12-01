@@ -24,6 +24,96 @@ python run.py --host 0.0.0.0 # 允许局域网访问（注意安全提示）
 
 数据保存在 `data/sbm.db`（SQLite），日志在 `data/sbm.log`。
 
+启动参数也可通过环境变量提供（命令行优先级更高）：
+
+| 环境变量 | 说明 | 默认 |
+|---|---|---|
+| `SBM_HOST` | 监听地址 | `127.0.0.1` |
+| `SBM_PORT` | 监听端口 | `8787` |
+| `SBM_DATA_DIR` | 数据目录（数据库与日志） | `<项目>/data` |
+| `SBM_DB` | SQLite 文件路径 | `<SBM_DATA_DIR>/sbm.db` |
+
+## Docker 部署
+
+### 方式一：直接拉取官方镜像（GHCR）
+
+```bash
+docker pull ghcr.io/YOUR_GITHUB_USER/sbs_manager:latest
+docker run -d --name sbm \
+  -p 127.0.0.1:8787:8787 \
+  -v "$(pwd)/data:/data" \
+  -e TZ=Asia/Hong_Kong \
+  --restart unless-stopped \
+  ghcr.io/YOUR_GITHUB_USER/sbs_manager:latest
+```
+
+### 方式二：docker compose
+
+```bash
+# 编辑 docker-compose.yml，把 image 改成你的仓库地址
+# 或注释掉 image、启用 build: . 改为本地构建
+docker compose up -d
+docker compose logs -f
+```
+
+### 方式三：本地构建
+
+```bash
+docker build -t sbm:sbs_manager .
+docker run -d --name sbm -p 127.0.0.1:8787:8787 -v "$(pwd)/data:/data" sbm:sbs_manager
+```
+
+镜像要点：
+
+- 基于 `python:3.13-alpine`，无第三方依赖，镜像约 60MB
+- **非 root 运行**（`sbm` 用户），数据卷挂载在 `/data`
+- 内置 `HEALTHCHECK`，每 30 秒探测 `/api/overview`
+- 构建阶段会先跑一遍单元测试，测试不过镜像不会产出
+- 容器内默认 `SBM_HOST=0.0.0.0`；**安全**依赖宿主机端口绑定 `127.0.0.1:8787:8787`，不要直接暴露公网
+
+## GitHub Actions
+
+仓库带两条工作流（`.github/workflows/`）：
+
+### `ci.yml` — 持续集成
+
+触发：push 到 `main`/`master`、PR、手动。
+
+- Python 3.10 / 3.11 / 3.12 / 3.13 矩阵测试
+- Windows 上额外跑一次，覆盖路径与编码差异
+- `compileall` 语法检查 + 单元/API 测试 + `node --check` 前端检查
+- `scripts/smoke_test.py` 真实起服探测端点
+
+### `docker.yml` — 镜像构建与发布
+
+触发：push 到 `main`/`master`、打 `v*.*.*` 标签、PR、手动。
+
+| 事件 | 行为 |
+|---|---|
+| PR | 仅验证构建，不推送 |
+| push 到 main | 构建并推送 `ghcr.io/<owner>/<repo>:main` 与 `:latest` |
+| 打 tag `v1.2.3` | 推送 `1.2.3`、`1.2`、`1` 三个版本标签 |
+| 手动触发 | 需勾选 `push` 才会推送 |
+
+镜像为多架构 `linux/amd64` + `linux/arm64`，带 SBOM 与 provenance 证明，使用 GitHub Actions 缓存加速。
+
+### 需要配置的仓库设置
+
+1. **GHCR 推送**：无需额外配置，`GITHUB_TOKEN` 自带（工作流已声明 `packages: write`）。
+2. **首次推送后**，到 GitHub 仓库 → Packages → 选中镜像 → Package settings → 把可见性改为 Public（如需公开拉取）。
+3. **（可选）同步推送到 Docker Hub**：在仓库 Settings → Secrets and variables → Actions 添加
+   - `DOCKERHUB_USERNAME`
+   - `DOCKERHUB_TOKEN`（Docker Hub 后台生成的 Access Token）
+
+   未配置这两个 Secret 时会自动跳过 Docker Hub，不影响 GHCR 推送。
+
+### 使用前记得替换占位符
+
+| 文件 | 占位符 | 改成 |
+|---|---|---|
+| `Dockerfile` | `USER/REPO` | 你的 `用户名/仓库名` |
+| `docker-compose.yml` | `YOUR_GITHUB_USER` | 你的 GitHub 用户名 |
+
 ## 使用说明
 
 1. **订阅**：填入机场/自建订阅链接 → 添加（自动后台拉取）；或粘贴节点 URI / base64 / Clash YAML 手动导入。
@@ -34,7 +124,8 @@ python run.py --host 0.0.0.0 # 允许局域网访问（注意安全提示）
 ## 测试
 
 ```powershell
-python -m unittest discover -s tests -t .   # 52+ 用例：URI 解析/往返、YAML、Clash 规则、API 冒烟
+python -m unittest discover -s tests -t .   # 53 用例：URI 解析/往返、YAML、Clash 规则、API 冒烟
+python scripts/smoke_test.py                # 真实起服探测端点（跨平台）
 node --check web/app.js                     # 前端语法检查（可选）
 ```
 
@@ -55,6 +146,13 @@ sbm/
   server.py       HTTP 服务 + REST API + /sub/<token>
 web/             原生 HTML/CSS/JS 前端（无构建步骤）
 tests/           单元测试 + API 冒烟测试
+scripts/
+  smoke_test.py  起服冒烟测试（CI 复用）
+.github/workflows/
+  ci.yml         测试矩阵（跨 Python 版本 + Windows）
+  docker.yml     多架构镜像构建与 GHCR/Docker Hub 发布
+Dockerfile        镜像定义（多阶段、非 root、健康检查）
+docker-compose.yml 一键部署编排
 ```
 
 ## API 摘要（`/api/*`，JSON，`{"ok":bool,"data"|"error":…}`）

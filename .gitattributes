@@ -25,6 +25,14 @@
 *.cmd   text eol=crlf
 *.ps1   text eol=crlf
 
+# 容器与 CI 配置必须保持 LF（Linux 构建环境）
+Dockerfile        text eol=lf
+Dockerfile.*      text eol=lf
+*.dockerfile      text eol=lf
+.dockerignore     text eol=lf
+docker-compose.yml text eol=lf
+.github/**        text eol=lf
+
 # 二进制文件不做转换
 *.png   binary
 *.jpg   binary

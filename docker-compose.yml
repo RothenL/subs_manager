@@ -1,0 +1,31 @@
+services:
+  sbm:
+    image: ghcr.io/YOUR_GITHUB_USER/sbs_manager:latest
+    # 在仓库目录本地构建时，注释掉上面的 image，改用：
+    # build: .
+    container_name: sbm
+    restart: unless-stopped
+    ports:
+      # 只让宿主机本机访问（推荐）：
+      - "127.0.0.1:8787:8787"
+      # 若要让局域网其他设备访问，改成下面这行（注意：服务无鉴权）
+      # - "8787:8787"
+    volumes:
+      # 数据库与日志持久化到宿主机 ./data
+      - ./data:/data
+    environment:
+      TZ: Asia/Hong_Kong
+      # 容器内必须监听 0.0.0.0 才能被端口映射访问
+      SBM_HOST: 0.0.0.0
+      SBM_PORT: "8787"
+      SBM_DATA_DIR: /data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8787/api/overview', timeout=4).status==200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
