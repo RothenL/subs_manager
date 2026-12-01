@@ -18,6 +18,7 @@
   --text-dim: #6a8a92;
   --mono: "JetBrains Mono", "Cascadia Code", Consolas, "SF Mono", "Courier New", monospace;
   --radius: 2px;
+  --shell: 1680px;   /* 导航栏与内容区共用最大宽度 */
 }
 
 * { box-sizing: border-box; }
@@ -135,7 +136,12 @@ header, nav, main { position: relative; z-index: 2; }
 .stat.ok b { color: var(--green); text-shadow: 0 0 12px rgba(57, 255, 136, .6); }
 
 /* ===================== 标签栏 ===================== */
-.tabs { display: flex; gap: 0; padding: 16px 26px 0; }
+.tabs {
+  display: flex; gap: 0;
+  padding-top: 16px;
+  padding-left: max(26px, calc((100% - var(--shell)) / 2));
+  padding-right: max(26px, calc((100% - var(--shell)) / 2));
+}
 .tabs button {
   position: relative;
   background: transparent; color: var(--text-dim);
@@ -164,10 +170,15 @@ header, nav, main { position: relative; z-index: 2; }
 .tabs button.active .glow { opacity: 1; }
 
 /* ===================== 内容区 ===================== */
-main { padding: 0 26px; }
-main > .tab { max-width: 1680px; margin: 0 auto; }
+/* 导航栏与内容区共用同一居中列（--shell），保证两者左缘对齐 */
 .tab { display: none; }
 .tab.active { display: block; animation: tab-in .3s ease; }
+
+main {
+  padding-left: max(26px, calc((100% - var(--shell)) / 2));
+  padding-right: max(26px, calc((100% - var(--shell)) / 2));
+}
+main > .tab { max-width: var(--shell); margin: 0 auto; }
 @keyframes tab-in {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }
