@@ -77,7 +77,9 @@ header, nav, main { position: relative; z-index: 2; }
 .hud {
   display: flex; align-items: center; justify-content: space-between;
   flex-wrap: wrap; gap: 14px;
-  padding: 16px 26px;
+  padding-top: 16px; padding-bottom: 16px;
+  padding-left: max(26px, calc((100% - var(--shell)) / 2));
+  padding-right: max(26px, calc((100% - var(--shell)) / 2));
   background: linear-gradient(180deg, rgba(0, 240, 200, .07), rgba(4, 7, 10, .9));
   border-bottom: 1px solid var(--line-hot);
   box-shadow: 0 1px 0 rgba(0, 240, 200, .15), 0 14px 40px -20px rgba(0, 240, 200, .5);
