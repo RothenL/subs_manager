@@ -81,6 +81,7 @@ header, nav, main { position: relative; z-index: 2; }
   border-bottom: 1px solid var(--line-hot);
   box-shadow: 0 1px 0 rgba(0, 240, 200, .15), 0 14px 40px -20px rgba(0, 240, 200, .5);
 }
+.hud > * { min-width: 0; }
 
 .brand { display: flex; align-items: center; gap: 14px; }
 .logo {
@@ -107,17 +108,18 @@ header, nav, main { position: relative; z-index: 2; }
 }
 .ver { color: var(--cyan); }
 
-.hud-stats { display: flex; gap: 8px; flex-wrap: wrap; }
+.hud-stats { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .stat {
   position: relative;
   background: var(--panel-2);
   border: 1px solid var(--line);
   border-left: 2px solid var(--cyan);
   border-radius: var(--radius);
-  padding: 5px 14px; font-size: 11px; color: var(--text-dim);
+  padding: 5px 18px 5px 14px; font-size: 11px; color: var(--text-dim);
   text-transform: uppercase; letter-spacing: .1em;
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
   transition: border-color .25s, box-shadow .25s;
+  white-space: nowrap;
 }
 .stat:hover { border-color: var(--line-hot); box-shadow: 0 0 18px -6px var(--cyan); }
 .stat b {
@@ -163,6 +165,7 @@ header, nav, main { position: relative; z-index: 2; }
 
 /* ===================== 内容区 ===================== */
 main { padding: 0 26px; }
+main > .tab { max-width: 1680px; margin: 0 auto; }
 .tab { display: none; }
 .tab.active { display: block; animation: tab-in .3s ease; }
 @keyframes tab-in {
