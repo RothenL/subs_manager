@@ -249,6 +249,21 @@ class TestAuthHTTP(unittest.TestCase):
                               {"old_password": "newpass123", "new_password": "123"})
         self.assertEqual(status, 400)
 
+    def test_13_static_assets_public_for_login_page(self):
+        """静态资源必须免登录可访问，否则登录页会丢失样式。"""
+        opener, _ = self._client()
+        for path, marker in (("/style.css", b"--cyan"),
+                             ("/app.js", b"loadOverview"),
+                             ("/login", b"AUTHENTICATION REQUIRED")):
+            status, body = self._req(opener, "GET", path, follow=False)
+            self.assertEqual(status, 200, f"{path} 应可匿名访问")
+            self.assertIn(marker, body, f"{path} 内容不正确")
+        # 业务页面与接口仍需鉴权
+        status, _ = self._req(opener, "GET", "/", follow=False)
+        self.assertIn(status, (301, 302, 303, 307, 308))
+        status, _ = self._req(opener, "GET", "/api/overview")
+        self.assertEqual(status, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

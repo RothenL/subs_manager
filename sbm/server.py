@@ -21,7 +21,7 @@ STATIC_TYPES = {
 }
 MAX_BODY = 5 * 1024 * 1024
 
-# 无需登录即可访问的路径（登录接口本身、订阅链接端点）
+# 无需登录即可访问的路径（登录接口本身、订阅链接端点、前端静态资源）
 PUBLIC_PATHS = {
     "/login",
     "/api/auth/status",
@@ -30,6 +30,8 @@ PUBLIC_PATHS = {
     "/favicon.ico",
 }
 PUBLIC_PREFIXES = ("/sub/",)
+# 静态资源后缀：登录页需要它们才能正常渲染，不能要求先登录
+PUBLIC_STATIC_EXTS = (".css", ".js", ".svg", ".png", ".ico", ".woff", ".woff2", ".ttf")
 
 
 class SBMServer(ThreadingHTTPServer):
@@ -101,7 +103,13 @@ class Handler(BaseHTTPRequestHandler):
     def _is_public(self, path: str) -> bool:
         if path in PUBLIC_PATHS:
             return True
-        return any(path.startswith(p) for p in PUBLIC_PREFIXES)
+        if any(path.startswith(p) for p in PUBLIC_PREFIXES):
+            return True
+        # 静态资源放行：登录页依赖 style.css / app.js，否则样式会失效
+        # 只放行 web 目录下的静态文件，不涉及任何业务数据
+        if path.lower().endswith(PUBLIC_STATIC_EXTS):
+            return True
+        return False
 
     def _deny(self, path: str) -> None:
         """未登录：API 返回 401，页面重定向到登录页。"""
