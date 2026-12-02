@@ -16,12 +16,17 @@ const state = {
 /* ---------------- 基础 ---------------- */
 async function api(method, path, body) {
   try {
-    const opt = { method, headers: {} };
+    const opt = { method, headers: {}, credentials: "same-origin" };
     if (body !== undefined) {
       opt.headers["Content-Type"] = "application/json";
       opt.body = JSON.stringify(body);
     }
     const resp = await fetch(path, opt);
+    // 会话失效：跳转登录页
+    if (resp.status === 401) {
+      location.href = "/login";
+      return null;
+    }
     const j = await resp.json();
     if (!j.ok) {
       toast(j.error || `HTTP ${resp.status}`, "err");
@@ -440,6 +445,45 @@ async function loadRegions() {
     d.map((r) => `<option value="${esc(r.region)}" ${r.region === cur ? "selected" : ""}>${r.flag} ${esc(r.region)} (${r.c})</option>`).join("");
 }
 
+/* ---------------- 账号安全 ---------------- */
+async function loadAuthState() {
+  const d = await api("GET", "/api/auth/status");
+  const box = $("#auth-state");
+  if (!d || !box) return;
+  if (!d.enabled) {
+    box.innerHTML = `<span class="badge unknown">未启用密码</span>
+      <span class="lbl">任何人都可访问本界面，建议设置密码</span>`;
+    $("#auth-username").value = "admin";
+    $("#auth-old").disabled = true;
+  } else {
+    box.innerHTML = `<span class="badge alive">已启用密码</span>
+      <span class="lbl">当前用户：${esc(d.username || "")}</span>`;
+    $("#auth-username").value = d.username || "admin";
+    $("#auth-old").disabled = false;
+  }
+}
+
+async function savePassword() {
+  const newPw = $("#auth-new").value;
+  const confirmPw = $("#auth-confirm").value;
+  if (!newPw || newPw.length < 6) return toast("新密码至少 6 位", "err");
+  if (newPw !== confirmPw) return toast("两次输入的密码不一致", "err");
+  const d = await api("POST", "/api/auth/password", {
+    username: $("#auth-username").value.trim() || "admin",
+    old_password: $("#auth-old").value,
+    new_password: newPw,
+  });
+  if (d) {
+    toast("密码已更新，请重新登录");
+    setTimeout(() => { location.href = "/login"; }, 1200);
+  }
+}
+
+async function logout() {
+  await api("POST", "/api/auth/logout");
+  location.href = "/login";
+}
+
 /* ---------------- 标签页 ---------------- */
 function switchTab(name) {
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
@@ -447,7 +491,7 @@ function switchTab(name) {
   if (name === "subs") { loadSubs(); }
   if (name === "nodes") { loadSubs(); loadRegions(); loadNodes(true); }
   if (name === "exports") { loadSubs(); loadExports(); }
-  if (name === "settings") { loadSettings(); }
+  if (name === "settings") { loadSettings(); loadAuthState(); }
   loadOverview();
 }
 
@@ -522,6 +566,8 @@ $("#btn-del-sel").addEventListener("click", () =>
   batch("delete", `删除选中的 ${state.selected.size} 个节点？`));
 $("#btn-add-export").addEventListener("click", createExport);
 $("#btn-save-settings").addEventListener("click", saveSettings);
+$("#btn-set-password").addEventListener("click", savePassword);
+$("#btn-logout").addEventListener("click", logout);
 
 /* 后台轮询：订阅状态与测活进度 */
 setInterval(() => {

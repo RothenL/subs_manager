@@ -32,6 +32,9 @@ DEFAULT_SETTINGS = {
     "clash.dns_enable": True,
     "clash.prepend_rules": [],
     "clash.append_rules": [],
+    # 认证：password_hash 为空表示未设置密码（此时鉴权关闭）
+    "auth.username": "admin",
+    "auth.password_hash": "",
 }
 
 # 默认规则（介于前置规则与后置规则之间，MATCH 恒为最后一条）

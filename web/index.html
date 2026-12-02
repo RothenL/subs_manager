@@ -156,6 +156,25 @@
   <!-- ============ 设置 ============ -->
   <section id="tab-settings" class="tab">
     <div class="panel">
+      <h3><span class="mark"></span>账号安全</h3>
+      <div class="auth-state" id="auth-state"></div>
+      <div class="grid">
+        <label>用户名<input id="auth-username" type="text" placeholder="admin"></label>
+        <label>当前密码<input id="auth-old" type="password" placeholder="未设置密码时可留空"></label>
+        <label>新密码<input id="auth-new" type="password" placeholder="至少 6 位"></label>
+        <label>确认新密码<input id="auth-confirm" type="password" placeholder="再输入一次"></label>
+      </div>
+      <div class="form-row end">
+        <button id="btn-logout">退出登录</button>
+        <button id="btn-set-password" class="primary">保存密码</button>
+      </div>
+      <div class="hint">
+        启用密码后，访问界面必须登录；订阅链接 <code>/sub/&lt;token&gt;</code> 不受影响，客户端仍可正常拉取。
+        忘记密码时，删除 <code>data/sbm.db</code> 中的 <code>auth.password_hash</code> 设置项即可重置。
+      </div>
+    </div>
+
+    <div class="panel">
       <h3><span class="mark"></span>通用</h3>
       <div class="grid">
         <label>订阅拉取 UA<input id="s-fetch_ua" type="text"></label>

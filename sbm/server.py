@@ -5,7 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import config
+from . import auth, config
 from .db import DB
 from .scheduler import log
 from .store import Store
@@ -21,6 +21,16 @@ STATIC_TYPES = {
 }
 MAX_BODY = 5 * 1024 * 1024
 
+# 无需登录即可访问的路径（登录接口本身、订阅链接端点）
+PUBLIC_PATHS = {
+    "/login",
+    "/api/auth/status",
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/favicon.ico",
+}
+PUBLIC_PREFIXES = ("/sub/",)
+
 
 class SBMServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -30,6 +40,7 @@ class SBMServer(ThreadingHTTPServer):
         super().__init__(addr, Handler)
         self.store = store
         self.tester = Tester(store)
+        self.sessions = auth.SessionStore()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -76,11 +87,39 @@ class Handler(BaseHTTPRequestHandler):
     def store(self) -> Store:
         return self.server.store
 
+    # ---------- 认证 ----------
+    def _auth_enabled(self) -> bool:
+        """是否启用鉴权：配置了密码哈希才算启用。"""
+        return bool(self.store.settings().get("auth.password_hash"))
+
+    def _session_token(self) -> str | None:
+        return auth.parse_cookies(self.headers.get("Cookie")).get(auth.SESSION_COOKIE)
+
+    def _is_authenticated(self) -> bool:
+        return self.server.sessions.valid(self._session_token())
+
+    def _is_public(self, path: str) -> bool:
+        if path in PUBLIC_PATHS:
+            return True
+        return any(path.startswith(p) for p in PUBLIC_PREFIXES)
+
+    def _deny(self, path: str) -> None:
+        """未登录：API 返回 401，页面重定向到登录页。"""
+        if path.startswith("/api/"):
+            self._json("未登录或会话已过期", 401)
+            return
+        self._send(302, b"", "text/plain; charset=utf-8",
+                   {"Location": "/login", "Cache-Control": "no-store"})
+
     # ---------- 路由 ----------
     def _route(self, method: str) -> None:
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
         try:
+            # 鉴权拦截：启用密码后，除白名单外一律要求登录
+            if self._auth_enabled() and not self._is_public(path) and not self._is_authenticated():
+                self._deny(path)
+                return
             for m, pattern, fn in _ROUTES:
                 if m != method:
                     continue
@@ -252,12 +291,23 @@ def _h_test_status(h, m, b, q):
 
 
 def _h_settings_get(h, m, b, q):
-    h._json({"settings": h.store.settings(), "default_rules": config.DEFAULT_RULES,
+    s = h.store.settings()
+    # 绝不把密码哈希返回给前端，仅告知是否已设置
+    auth_enabled = bool(s.get("auth.password_hash"))
+    s.pop("auth.password_hash", None)
+    s["auth.enabled"] = auth_enabled
+    h._json({"settings": s, "default_rules": config.DEFAULT_RULES,
              "version": config.VERSION, "udp_protocols": sorted(UDP_PROTOCOLS)})
 
 
 def _h_settings_put(h, m, b, q):
-    h._json(h.store.update_settings(b))
+    # 认证字段只能通过专用接口修改，避免绕过旧密码校验
+    payload = {k: v for k, v in (b or {}).items() if not str(k).startswith("auth.")}
+    updated = h.store.update_settings(payload)
+    auth_enabled = bool(updated.get("auth.password_hash"))
+    updated.pop("auth.password_hash", None)
+    updated["auth.enabled"] = auth_enabled
+    h._json(updated)
 
 
 def _h_exports_list(h, m, b, q):
@@ -287,6 +337,102 @@ def _h_export_patch(h, m, b, q):
 def _h_export_delete(h, m, b, q):
     ok = h.store.delete_export(m.group(1))
     h._json("已删除" if ok else "导出配置不存在", 200 if ok else 404)
+
+
+def _h_login_page(h, m, b, q):
+    """登录页：已登录则直接回首页，未设置密码则提示先配置。"""
+    if not h._auth_enabled():
+        h._send(302, b"", "text/plain; charset=utf-8", {"Location": "/"})
+        return
+    if h._is_authenticated():
+        h._send(302, b"", "text/plain; charset=utf-8", {"Location": "/"})
+        return
+    import os
+    fname = os.path.join(config.WEB_DIR, "login.html")
+    if not os.path.isfile(fname):
+        h._raw(500, "登录页缺失".encode("utf-8"), "text/plain; charset=utf-8")
+        return
+    with open(fname, "rb") as f:
+        h._raw(200, f.read(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+
+
+def _h_auth_status(h, m, b, q):
+    """登录状态：前端据此决定是否跳转登录页。"""
+    enabled = h._auth_enabled()
+    authed = h._is_authenticated()
+    username = h.store.settings().get("auth.username") or "admin"
+    h._json({"enabled": enabled, "authenticated": authed,
+             "username": username if authed else ""})
+
+
+def _h_login(h, m, b, q):
+    s = h.store.settings()
+    if not s.get("auth.password_hash"):
+        h._json("尚未设置密码，请先在设置中配置", 400)
+        return
+    username = str(b.get("username") or "").strip()
+    password = str(b.get("password") or "")
+    stored_user = str(s.get("auth.username") or "admin")
+    # 用户名用常量时间比较，避免通过响应时间推断
+    import hmac as _hmac
+    user_ok = _hmac.compare_digest(username.encode(), stored_user.encode())
+    pass_ok = auth.verify_password(password, s.get("auth.password_hash"))
+    if not (user_ok and pass_ok):
+        log(f"登录失败：来自 {h.client_address[0]} 用户名 {username!r}")
+        h._json("用户名或密码错误", 401)
+        return
+    token = h.server.sessions.create()
+    h._send(200, json.dumps({"ok": True, "data": {"redirect": "/"}},
+                            ensure_ascii=False).encode("utf-8"),
+            "application/json; charset=utf-8",
+            {"Set-Cookie": f"{auth.SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={auth.SESSION_TTL}",
+             "Cache-Control": "no-store"})
+    log(f"登录成功：来自 {h.client_address[0]} 用户名 {username!r}")
+
+
+def _h_logout(h, m, b, q):
+    h.server.sessions.revoke(h._session_token())
+    h._send(200, json.dumps({"ok": True, "data": "已退出登录"},
+                            ensure_ascii=False).encode("utf-8"),
+            "application/json; charset=utf-8",
+            {"Set-Cookie": f"{auth.SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+             "Cache-Control": "no-store"})
+
+
+def _h_password_change(h, m, b, q):
+    """修改密码：需已登录；验证旧密码（未设置密码时可不填）。"""
+    s = h.store.settings()
+    stored = s.get("auth.password_hash") or ""
+    old = str(b.get("old_password") or "")
+    new = str(b.get("new_password") or "")
+    if len(new) < 6:
+        h._json("新密码至少 6 位", 400)
+        return
+    if stored and not auth.verify_password(old, stored):
+        h._json("原密码错误", 403)
+        return
+    username = str(b.get("username") or s.get("auth.username") or "admin").strip() or "admin"
+    h.store.update_settings({
+        "auth.username": username,
+        "auth.password_hash": auth.hash_password(new),
+    })
+    # 改密后让所有会话失效，强制重新登录
+    h.server.sessions.revoke_all()
+    log(f"密码已更新（用户名 {username!r}），全部会话已失效")
+    h._json({"ok": True, "message": "密码已更新，请重新登录"})
+
+
+def _h_password_disable(h, m, b, q):
+    """清除密码以关闭鉴权（需提供当前密码）。"""
+    s = h.store.settings()
+    stored = s.get("auth.password_hash") or ""
+    if stored and not auth.verify_password(str(b.get("password") or ""), stored):
+        h._json("密码错误", 403)
+        return
+    h.store.update_settings({"auth.password_hash": ""})
+    h.server.sessions.revoke_all()
+    log("鉴权已关闭（密码被清除）")
+    h._json({"ok": True, "message": "鉴权已关闭"})
 
 
 def _h_preview(h, m, b, q):
@@ -335,6 +481,12 @@ def _h_static(h, m, b, q):
 
 
 _ROUTES = [
+    ("GET", r"/login", _h_login_page),
+    ("GET", r"/api/auth/status", _h_auth_status),
+    ("POST", r"/api/auth/login", _h_login),
+    ("POST", r"/api/auth/logout", _h_logout),
+    ("POST", r"/api/auth/password", _h_password_change),
+    ("POST", r"/api/auth/disable", _h_password_disable),
     ("GET", r"/api/overview", _h_overview),
     ("GET", r"/api/subs", _h_subs_list),
     ("POST", r"/api/subs", _h_sub_create),

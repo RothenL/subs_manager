@@ -353,6 +353,87 @@ button.link:hover { background: none; text-decoration: underline; box-shadow: no
 .badge.latency-mid { color: var(--amber); text-shadow: 0 0 10px rgba(255, 185, 40, .5); }
 .badge.latency-bad { color: var(--red); }
 
+/* ===================== 登录页 ===================== */
+.login-body {
+  display: grid; place-items: center; min-height: 100vh; padding: 24px;
+}
+.login-wrap { position: relative; z-index: 2; width: 100%; max-width: 380px; }
+
+.login-card {
+  position: relative;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line-hot);
+  border-radius: var(--radius);
+  padding: 36px 30px 30px;
+  text-align: center;
+  clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
+  box-shadow: 0 0 60px -18px var(--cyan), inset 0 0 60px -34px var(--cyan);
+  animation: login-in .5s cubic-bezier(.2, .9, .3, 1.1);
+}
+@keyframes login-in {
+  from { opacity: 0; transform: translateY(16px) scale(.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.login-card::before {
+  content: ""; position: absolute; top: 0; left: 0;
+  width: 30px; height: 1px; background: var(--cyan);
+  box-shadow: 0 0 12px var(--cyan);
+}
+.login-card::after {
+  content: ""; position: absolute; bottom: 0; right: 0;
+  width: 30px; height: 1px; background: var(--cyan);
+  box-shadow: 0 0 12px var(--cyan);
+}
+
+.login-logo {
+  width: 56px; height: 56px; margin: 0 auto 16px;
+  display: grid; place-items: center;
+  font-size: 26px; color: var(--cyan);
+  border: 1px solid var(--line-hot); border-radius: var(--radius);
+  background: rgba(0, 240, 200, .06);
+  text-shadow: 0 0 18px var(--cyan);
+  animation: logo-spin 9s ease-in-out infinite;
+}
+
+.login-card h1 {
+  margin: 0; font-size: 17px; letter-spacing: .13em;
+  color: #eafffb; text-shadow: 0 0 18px rgba(0, 240, 200, .55);
+}
+.login-sub {
+  margin: 6px 0 26px; font-size: 9.5px; letter-spacing: .32em;
+  color: var(--text-dim); text-transform: uppercase;
+}
+
+.login-field { display: block; text-align: left; margin-bottom: 16px; }
+.login-field span {
+  display: block; margin-bottom: 6px;
+  font-size: 10px; letter-spacing: .22em; color: var(--text-dim);
+}
+.login-field input {
+  width: 100%; padding: 10px 13px; font-size: 14px;
+  letter-spacing: .06em;
+}
+
+.login-btn {
+  width: 100%; margin-top: 8px; padding: 11px;
+  font-size: 13.5px; letter-spacing: .3em;
+}
+
+.login-msg {
+  min-height: 20px; margin-top: 14px;
+  font-size: 12px; letter-spacing: .05em; color: var(--cyan);
+}
+
+/* ===================== 账号安全 ===================== */
+.auth-state {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 14px; padding: 10px 14px;
+  background: rgba(0, 240, 200, .03);
+  border: 1px solid var(--line); border-left: 2px solid var(--cyan);
+  border-radius: var(--radius);
+}
+
 /* ===================== 其它 ===================== */
 .empty {
   color: var(--text-dim); text-align: center; padding: 22px 0 10px;

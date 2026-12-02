@@ -130,6 +130,7 @@ node --check web/app.js                     # 前端语法检查（可选）
 run.py            入口
 sbm/
   config.py       常量与默认设置（含默认 Clash 规则）
+  auth.py         密码哈希（PBKDF2）与会话管理
   db.py           SQLite 存储层
   uri.py          节点 URI 解析 / 生成 / 订阅内容自动识别
   region.py       地区关键词识别
@@ -153,6 +154,12 @@ docker-compose.yml 一键部署编排
 ## API 摘要（`/api/*`，JSON，`{"ok":bool,"data"|"error":…}`）
 
 ```
+GET  /api/auth/status             登录状态 {enabled, authenticated, username}
+POST /api/auth/login              {username,password} 登录，下发会话 Cookie
+POST /api/auth/logout             退出登录
+POST /api/auth/password           {username,old_password,new_password} 设置/修改密码
+POST /api/auth/disable            {password} 清除密码以关闭鉴权
+
 GET    /api/overview              统计概览
 GET    /api/subs                  订阅列表
 POST   /api/subs                  {name,url,interval_min} 添加远程订阅（后台立即拉取）
@@ -174,7 +181,37 @@ GET    /api/preview?target=       预览渲染结果
 GET    /sub/{token}[?target=]     订阅内容端点（客户端直接使用）
 ```
 
+## 访问控制
+
+界面默认**无需登录**，便于本机使用。一旦部署到局域网或公网，**必须先设置密码**，否则任何人都能看到你的全部节点。
+
+### 设置密码
+
+启动后进入「设置 → 账号安全」，填写用户名与新密码（至少 6 位）后保存。保存成功会强制重新登录。
+
+设置生效后：
+
+| 访问对象 | 是否需要登录 |
+|---|---|
+| Web 界面、全部 `/api/*` 接口 | ✅ 需要 |
+| 订阅链接 `/sub/<token>` | ❌ 不需要（客户端拉取用） |
+
+订阅链接保持公开是刻意设计——Clash / V2rayN 等客户端需要直接拉取。**链接中的 token 就等同于凭据**，泄露后他人可获取该配置下的节点；删除并重建导出配置即可让旧链接立即失效。
+
+### 实现细节
+
+- 密码用 PBKDF2-HMAC-SHA256（26 万次迭代 + 随机盐）存储，数据库中不存明文
+- 登录后下发 `HttpOnly` + `SameSite=Lax` 会话 Cookie，有效期 7 天
+- 用户名与密码校验均使用常量时间比较，防时序攻击
+- 会话保存在服务端内存，**重启服务即全部失效**
+- `/api/settings` 读写都不会触碰密码哈希，防止绕过旧密码校验
+
+### 忘记密码
+
+删除 `data/sbm.db` 中 `settings` 表里 `key = 'auth.password_hash'` 那一行即可重置（或用任意 SQLite 工具执行 `DELETE FROM settings WHERE key='auth.password_hash';`），之后重新访问界面会回到无密码状态。
+
 ## 安全提示
 
-- 默认只监听 `127.0.0.1`；`--host 0.0.0.0` 会暴露到局域网且**无鉴权**，仅在可信网络使用。
-- 订阅 URL 与节点凭据明文保存在本地 SQLite，注意 `data/` 目录权限（已在 .gitignore 中排除）。
+- 默认只监听 `127.0.0.1`；暴露到局域网前请务必设置密码
+- Docker 部署时建议端口绑定写 `127.0.0.1:8787:8787`，需要对外时再配合反向代理加 HTTPS
+- 订阅 URL 与节点凭据明文保存在本地 SQLite，注意 `data/` 目录权限（已在 .gitignore 中排除）

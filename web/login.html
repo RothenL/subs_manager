@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>登录 // SBM NODE CONTROL</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="login-body">
+<div class="fx-grid"></div>
+<div class="fx-glow"></div>
+<div class="fx-scan"></div>
+
+<div class="login-wrap">
+  <form class="login-card" id="login-form" autocomplete="on">
+    <div class="login-logo">◈</div>
+    <h1>SBM<span class="slash">//</span>NODE<span class="slash">_</span>CONTROL</h1>
+    <p class="login-sub">AUTHENTICATION REQUIRED</p>
+
+    <label class="login-field">
+      <span>USERNAME</span>
+      <input id="username" name="username" type="text" autocomplete="username"
+             placeholder="admin" required autofocus>
+    </label>
+
+    <label class="login-field">
+      <span>PASSWORD</span>
+      <input id="password" name="password" type="password" autocomplete="current-password"
+             placeholder="••••••••" required>
+    </label>
+
+    <button type="submit" class="primary login-btn" id="login-btn">登 录</button>
+    <div class="login-msg" id="login-msg"></div>
+  </form>
+</div>
+
+<script>
+  const $ = (s) => document.querySelector(s);
+  const form = $("#login-form");
+  const msg = $("#login-msg");
+  const btn = $("#login-btn");
+
+  function show(text, isErr) {
+    msg.textContent = text;
+    msg.style.color = isErr ? "var(--red)" : "var(--cyan)";
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    btn.disabled = true;
+    show("验证中…", false);
+    try {
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: $("#username").value.trim(),
+          password: $("#password").value,
+        }),
+      });
+      const j = await resp.json();
+      if (j.ok) {
+        show("验证通过，正在进入…", false);
+        location.href = "/";
+      } else {
+        show(j.error || "登录失败", true);
+        $("#password").value = "";
+        $("#password").focus();
+        btn.disabled = false;
+      }
+    } catch (err) {
+      show("网络错误：" + err.message, true);
+      btn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
