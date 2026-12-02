@@ -84,7 +84,20 @@ class DB:
                     latency    INTEGER NOT NULL DEFAULT 0,
                     last_test  TEXT NOT NULL DEFAULT '',
                     hidden     INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL DEFAULT ''
+                    created_at TEXT NOT NULL DEFAULT '',
+                    -- IP 情报字段（由 probes 任务填充）
+                    ip          TEXT NOT NULL DEFAULT '',
+                    ip_country  TEXT NOT NULL DEFAULT '',
+                    ip_cc       TEXT NOT NULL DEFAULT '',
+                    ip_region   TEXT NOT NULL DEFAULT '',
+                    ip_city     TEXT NOT NULL DEFAULT '',
+                    ip_isp      TEXT NOT NULL DEFAULT '',
+                    ip_asn      TEXT NOT NULL DEFAULT '',
+                    line_type   TEXT NOT NULL DEFAULT '',
+                    risk_score  INTEGER NOT NULL DEFAULT -1,
+                    risk_level  TEXT NOT NULL DEFAULT '',
+                    ip_error    TEXT NOT NULL DEFAULT '',
+                    last_probe  TEXT NOT NULL DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS idx_nodes_sub   ON nodes(sub_id);
                 CREATE INDEX IF NOT EXISTS idx_nodes_dedup ON nodes(dedup_key);
@@ -119,6 +132,34 @@ class DB:
                 """
             )
             c.commit()
+            self._migrate(c)
+
+    # 旧库自动补列：(列名, 列定义)
+    _NODE_MIGRATIONS = [
+        ("ip", "TEXT NOT NULL DEFAULT ''"),
+        ("ip_country", "TEXT NOT NULL DEFAULT ''"),
+        ("ip_cc", "TEXT NOT NULL DEFAULT ''"),
+        ("ip_region", "TEXT NOT NULL DEFAULT ''"),
+        ("ip_city", "TEXT NOT NULL DEFAULT ''"),
+        ("ip_isp", "TEXT NOT NULL DEFAULT ''"),
+        ("ip_asn", "TEXT NOT NULL DEFAULT ''"),
+        ("line_type", "TEXT NOT NULL DEFAULT ''"),
+        ("risk_score", "INTEGER NOT NULL DEFAULT -1"),
+        ("risk_level", "TEXT NOT NULL DEFAULT ''"),
+        ("ip_error", "TEXT NOT NULL DEFAULT ''"),
+        ("last_probe", "TEXT NOT NULL DEFAULT ''"),
+    ]
+
+    def _migrate(self, conn) -> None:
+        """对已存在的旧表补齐新增列，保证升级后不报错。"""
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(nodes)").fetchall()}
+        for name, ddl in self._NODE_MIGRATIONS:
+            if name not in cols:
+                try:
+                    conn.execute(f"ALTER TABLE nodes ADD COLUMN {name} {ddl}")
+                except sqlite3.OperationalError:
+                    pass
+        conn.commit()
 
     # ---------- settings ----------
     def get_setting(self, key: str):

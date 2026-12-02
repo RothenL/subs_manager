@@ -35,6 +35,10 @@ DEFAULT_SETTINGS = {
     # 认证：password_hash 为空表示未设置密码（此时鉴权关闭）
     "auth.username": "admin",
     "auth.password_hash": "",
+    # IP 情报数据源：ip-api（免费无 Key）或 ipinfo（需 Token）
+    "probe.provider": "ip-api",
+    "probe.ipinfo_token": "",
+    "probe.use_ip_region": True,
 }
 
 # 默认规则（介于前置规则与后置规则之间，MATCH 恒为最后一条）

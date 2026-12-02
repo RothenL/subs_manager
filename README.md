@@ -12,6 +12,7 @@
 | 可用性测试 | TCP 连通性 + 延迟测量，线程池并发，进度实时显示；UDP 协议自动跳过 |
 | 格式转换与导出 | 生成 Clash/mihomo YAML、base64/V2Ray 订阅、sing-box JSON；每个导出配置可按 订阅/存活状态/地区/名称 筛选，得到独立订阅链接 `/sub/<token>` |
 | Clash 规则前置后置 | 自定义前置规则（排最前）与后置规则（排默认规则后、MATCH 前），代理组按地区自动分组 |
+| IP 情报探测 | 通过 IP 反查真实归属地（校正名称误标）、判定线路类型（家宽/移动/机房/代理）、计算 0-100 风险分；结果随订阅导出 |
 
 ## 快速开始
 
@@ -109,6 +110,62 @@ docker run -d --name sbm -p 127.0.0.1:8787:8787 -v "$(pwd)/data:/data" sbm:sbs_m
 
 GHCR 对镜像路径强制小写，所以是 `ghcr.io/rothenl/subs_manager`（GitHub 用户名 `RothenL` 显示时保留大小写，但镜像地址必须小写）。
 
+## IP 情报与风险评分
+
+节点名称里的地区经常是**假的**（机场随手命名）。点「🔍 测试详细数据」会对全部节点做一次 IP 情报探测：
+
+1. 域名节点先做 DNS 解析拿到真实 IP
+2. 用 IP 情报源查询归属地、ISP、ASN、机房/代理标记
+3. 按权重算风险分，**并用 IP 归属地覆盖名称猜测的地区**
+
+### 数据源
+
+在设置中切换 `probe.provider`：
+
+| 数据源 | 需要 Key | 城市级 | 机房/代理标记 | 速率限制 |
+|---|---|---|---|---|
+| `ip-api`（默认） | 否 | ✅ | ✅ | 45 次/分钟（内部限流 40） |
+| `ipinfo` | 可选 | ✅ | 付费版才有 | 基本无限制 |
+
+`ipinfo` 不填 Token 也能用（走老版 `ipinfo.io/{ip}/json`，含城市与 ASN，但没有机房/代理标记）；填 Token 后自动使用新版 Core 接口，可拿到 `privacy.hosting` / `privacy.proxy`。
+
+### 风险分算法
+
+分数 0-100，越高越容易被风控：
+
+| 因素 | 加分 |
+|---|---|
+| 机房/数据中心 IP | +60 |
+| 代理/VPN/Tor 出口 | +35 |
+| 移动网络 | +20 |
+| 家宽（基线） | +5 |
+| 云厂商 ASN（AWS/Google/Azure/DO/Vultr 等） | +8~12 |
+
+等级：`<35` 低风险 · `35-69` 中风险 · `≥70` 高风险
+
+数据源不提供机房/代理标记时（如 ipinfo 无 Token），会退化为按 ASN 名称关键词启发式判定，准确性略低。
+
+### 线路类型判定
+
+优先级 **机房 > 代理 > 移动 > 家宽**。让机房优先，是因为数据源常把数据中心 IP（如 `8.8.8.8`）误标为 `proxy`，而用户更关心“这是不是机房 IP”。
+
+### 导出的 IP 情报
+
+Clash 导出会把情报写入每个代理的 `sbm-intel` 字段（sing-box 为 `_sbm`），例如：
+
+```yaml
+- name: 香港01
+  type: ss
+  sbm-intel:
+    ip: 1.1.1.1
+    location: 澳大利亚 South Brisbane
+    line-type: 机房
+    risk-score: 70
+    risk: 高风险
+```
+
+mihomo 会忽略未知字段，不影响使用。base64/V2Ray 订阅格式无法携带附加字段，只输出 URI。
+
 ## 使用说明
 
 1. **订阅**：填入机场/自建订阅链接 → 添加（自动后台拉取）；或粘贴节点 URI / base64 / Clash YAML 手动导入。
@@ -138,6 +195,8 @@ sbm/
   clashio.py      Clash / sing-box 导入导出（规则前置后置、地区分组）
   store.py        业务层：订阅/节点/去重/导出/设置
   tester.py       TCP 测活（线程池）
+  ipprobe.py      IP 情报：DNS 解析、ip-api/ipinfo 查询、风险评分、线路判定
+  prober.py       IP 探测任务调度（并发、进度上报）
   scheduler.py    定时更新调度器
   server.py       HTTP 服务 + REST API + /sub/<token>
 web/             原生 HTML/CSS/JS 前端（无构建步骤）
@@ -173,6 +232,8 @@ POST   /api/nodes/batch           {ids,action:delete|hide|unhide}
 GET    /api/regions               地区统计
 POST   /api/test                  {ids?|sub_id?|all} 启动测活
 GET    /api/test/status           测活进度
+POST   /api/probe                 {ids?} 启动 IP 情报探测（空 = 全部节点）
+GET    /api/probe/status          探测进度 {running,total,done,ok,failed}
 GET/PUT /api/settings             读写设置（含 clash.prepend_rules/append_rules）
 GET    /api/exports               导出配置列表
 POST   /api/exports               {name,target,include_subs,alive_only,name_filter,regions}

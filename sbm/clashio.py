@@ -301,10 +301,38 @@ def _transport_fields(d: dict, out: dict) -> None:
         out["skip-cert-verify"] = True
 
 
+def _intel_metadata(node: dict) -> dict:
+    """把节点的 IP 情报整理成附加字段；无情报时返回空字典。"""
+    lvl_labels = {"low": "低风险", "medium": "中风险", "high": "高风险"}
+    type_labels = {"residential": "家宽", "mobile": "移动网络",
+                   "hosting": "机房", "proxy": "代理/VPN"}
+    meta: dict = {}
+    if node.get("ip"):
+        meta["ip"] = node["ip"]
+    loc = " ".join(x for x in (node.get("ip_country"), node.get("ip_city")) if x)
+    if loc:
+        meta["location"] = loc
+    if node.get("ip_isp"):
+        meta["isp"] = node["ip_isp"]
+    if node.get("ip_asn"):
+        meta["asn"] = node["ip_asn"]
+    if node.get("line_type"):
+        meta["line-type"] = type_labels.get(node["line_type"], node["line_type"])
+    score = node.get("risk_score", -1)
+    if isinstance(score, int) and score >= 0:
+        meta["risk-score"] = score
+        meta["risk"] = lvl_labels.get(node.get("risk_level", ""), node.get("risk_level", ""))
+    return meta
+
+
 def node_to_clash_proxy(node: dict) -> dict:
     p = node["protocol"]
     d = node.get("detail") or {}
     out: dict = {"name": node["name"], "type": p, "server": node["host"], "port": node["port"]}
+    # IP 情报写入 metadata，便于客户端/用户查看（mihomo 忽略未知字段）
+    meta = _intel_metadata(node)
+    if meta:
+        out["sbm-intel"] = meta
     if p == "ss":
         out["cipher"] = d.get("method", "aes-256-gcm")
         out["password"] = d.get("password", "")
@@ -500,6 +528,9 @@ def _node_to_singbox(n: dict) -> dict | None:
     if d.get("alpn"):
         tls["alpn"] = [x for x in str(d["alpn"]).split(",") if x]
     out: dict = {"tag": n["name"], "server": n["host"], "server_port": n["port"]}
+    meta = _intel_metadata(n)
+    if meta:
+        out["_sbm"] = meta
     if p == "ss":
         out.update({"type": "shadowsocks", "method": d.get("method", "aes-256-gcm"),
                     "password": d.get("password", "")})

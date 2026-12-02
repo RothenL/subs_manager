@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import auth, config
 from .db import DB
+from .prober import Prober
 from .scheduler import log
 from .store import Store
 from .tester import UDP_PROTOCOLS, Tester
@@ -42,6 +43,7 @@ class SBMServer(ThreadingHTTPServer):
         super().__init__(addr, Handler)
         self.store = store
         self.tester = Tester(store)
+        self.prober = Prober(store)
         self.sessions = auth.SessionStore()
 
 
@@ -233,12 +235,16 @@ def _h_sub_delete(h, m, b, q):
 
 def _h_nodes_list(h, m, b, q):
     alive = q.get("alive")
+    probed = q.get("probed")
     rows = h.store.list_nodes(
         sub_id=int(q["sub_id"]) if q.get("sub_id") else None,
         alive=int(alive) if alive not in (None, "") else None,
         region_name=q.get("region") or "",
         q=q.get("q") or "",
         hidden=int(q["hidden"]) if q.get("hidden") not in (None, "") else None,
+        line_type=q.get("line_type") or "",
+        risk_level=q.get("risk_level") or "",
+        probed=int(probed) if probed not in (None, "") else None,
         limit=min(int(q.get("limit") or 500), 5000),
         offset=int(q.get("offset") or 0),
         order=q.get("order") or "id")
@@ -278,6 +284,19 @@ def _h_nodes_batch(h, m, b, q):
         h._json({"hidden": h.store.set_nodes_hidden(ids, False)})
     else:
         h._json("不支持的操作", 400)
+
+
+def _h_probe_start(h, m, b, q):
+    """启动 IP 详细探测。ids 为空表示全部节点。"""
+    job, err = h.server.prober.start(node_ids=b.get("ids") or None)
+    if err:
+        h._json(err, 400)
+        return
+    h._json(job)
+
+
+def _h_probe_status(h, m, b, q):
+    h._json(h.server.prober.status())
 
 
 def _h_regions(h, m, b, q):
@@ -509,6 +528,8 @@ _ROUTES = [
     ("GET", r"/api/regions", _h_regions),
     ("POST", r"/api/test", _h_test_start),
     ("GET", r"/api/test/status", _h_test_status),
+    ("POST", r"/api/probe", _h_probe_start),
+    ("GET", r"/api/probe/status", _h_probe_status),
     ("GET", r"/api/settings", _h_settings_get),
     ("PUT", r"/api/settings", _h_settings_put),
     ("GET", r"/api/exports", _h_exports_list),

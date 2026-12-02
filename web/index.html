@@ -94,13 +94,34 @@
           <option value="id">按添加</option>
           <option value="latency">按延迟</option>
           <option value="name">按名称</option>
+          <option value="risk">按风险分</option>
         </select>
-        <input id="f-q" type="text" placeholder="搜索名称/地址…" class="grow">
+        <select id="f-line">
+          <option value="">全部线路</option>
+          <option value="residential">🏠 家宽</option>
+          <option value="mobile">📱 移动网络</option>
+          <option value="hosting">🏢 机房</option>
+          <option value="proxy">🕵️ 代理/VPN</option>
+        </select>
+        <select id="f-risk">
+          <option value="">全部风险</option>
+          <option value="low">🟢 低风险</option>
+          <option value="medium">🟡 中风险</option>
+          <option value="high">🔴 高风险</option>
+        </select>
+        <select id="f-probed">
+          <option value="">全部</option>
+          <option value="1">已探测</option>
+          <option value="0">未探测</option>
+        </select>
+        <input id="f-q" type="text" placeholder="搜索名称/IP/地址…" class="grow">
         <button id="btn-apply-filter" class="primary">筛选</button>
       </div>
       <div class="toolbar">
         <button id="btn-test-all" class="primary">⟐ 测试全部</button>
         <button id="btn-test-sel">测试选中</button>
+        <button id="btn-probe-all" class="accent-ip">🔍 测试详细数据</button>
+        <button id="btn-probe-sel">探测选中</button>
         <button id="btn-hide-sel">隐藏选中</button>
         <button id="btn-unhide-sel">取消隐藏</button>
         <button id="btn-del-sel" class="danger">删除选中</button>
@@ -108,11 +129,16 @@
           <div class="bar"><div id="test-bar-fill"></div></div>
           <span id="test-bar-text"></span>
         </div>
+        <div class="progress" id="probe-progress" hidden>
+          <div class="bar"><div id="probe-bar-fill"></div></div>
+          <span id="probe-bar-text"></span>
+        </div>
       </div>
       <table class="table">
         <thead>
           <tr><th><input type="checkbox" id="sel-all"></th><th>名称</th><th>协议</th>
-              <th>服务器</th><th>地区</th><th>延迟</th><th>状态</th><th>来源</th><th>最近测试</th>
+              <th>服务器</th><th>IP</th><th>地区</th><th>线路</th><th>风险</th>
+              <th>延迟</th><th>状态</th><th>来源</th><th>最近测试</th>
               <th>操作</th></tr>
         </thead>
         <tbody id="nodes-tbody"></tbody>

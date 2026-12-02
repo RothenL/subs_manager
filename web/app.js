@@ -10,7 +10,7 @@ const NODE_LIMIT = 200;
 const state = {
   subs: [], regions: [], exports: [], settings: null, defaultRules: [],
   nodes: [], offset: 0, hasMore: false,
-  selected: new Set(), expSubSel: new Set(), testing: false,
+  selected: new Set(), expSubSel: new Set(), testing: false, probing: false,
 };
 
 /* ---------------- 基础 ---------------- */
@@ -174,11 +174,16 @@ async function loadNodes(reset = true) {
   const p = new URLSearchParams();
   const subId = $("#f-sub").value, region = $("#f-region").value,
     alive = $("#f-alive").value, hidden = $("#f-hidden").value,
-    order = $("#f-order").value, q = $("#f-q").value.trim();
+    order = $("#f-order").value, q = $("#f-q").value.trim(),
+    lineType = $("#f-line").value, riskLevel = $("#f-risk").value,
+    probed = $("#f-probed").value;
   if (subId) p.set("sub_id", subId);
   if (region) p.set("region", region);
   if (alive) p.set("alive", alive);
   if (hidden) p.set("hidden", hidden);
+  if (lineType) p.set("line_type", lineType);
+  if (riskLevel) p.set("risk_level", riskLevel);
+  if (probed) p.set("probed", probed);
   if (q) p.set("q", q);
   p.set("order", order);
   p.set("limit", NODE_LIMIT);
@@ -202,6 +207,28 @@ function aliveBadge(n) {
   return '<span class="badge unknown">◌ 未测试</span>';
 }
 
+const LINE_LABELS = {
+  residential: "家宽", mobile: "移动网络", hosting: "机房", proxy: "代理/VPN", unknown: "",
+};
+
+function lineBadge(n) {
+  if (!n.line_type) return '<span class="badge unknown">—</span>';
+  const label = LINE_LABELS[n.line_type] || n.line_type;
+  const cls = n.line_type === "residential" ? "line-res"
+    : n.line_type === "mobile" ? "line-mob"
+      : n.line_type === "hosting" ? "line-host" : "line-proxy";
+  return `<span class="badge ${cls}">${label}</span>`;
+}
+
+function riskBadge(n) {
+  if (n.risk_score === undefined || n.risk_score === null || n.risk_score < 0) {
+    return '<span class="badge unknown">—</span>';
+  }
+  const lvl = n.risk_level === "high" ? "risk-high"
+    : n.risk_level === "medium" ? "risk-mid" : "risk-low";
+  return `<span class="badge ${lvl}" title="风险分数（越高越易被风控）">${n.risk_score}</span>`;
+}
+
 function renderNodes() {
   const tbody = $("#nodes-tbody");
   $("#nodes-empty").style.display = state.nodes.length ? "none" : "";
@@ -209,12 +236,18 @@ function renderNodes() {
   tbody.innerHTML = state.nodes.map((n) => {
     const checked = state.selected.has(n.id) ? "checked" : "";
     const addr = n.hidden ? `<s>${esc(n.host)}:${n.port}</s>` : `${esc(n.host)}:${n.port}`;
+    const ipCell = n.ip
+      ? `<span title="${esc(n.ip_isp || "")} ${esc(n.ip_city || "")}">${esc(n.ip)}</span>`
+      : (n.ip_error ? `<span class="lbl" title="${esc(n.ip_error)}">${esc(n.ip_error)}</span>` : "—");
     return `<tr data-id="${n.id}" ${n.hidden ? 'style="opacity:.5"' : ""}>
       <td><input type="checkbox" class="row-sel" ${checked} onchange="toggleSel(${n.id}, this.checked)"></td>
       <td><div class="name-cell">${n.flag || "🌐"} ${esc(n.name)}</div></td>
       <td><span class="badge proto">${n.protocol}</span></td>
       <td title="${esc(n.host)}:${n.port}">${addr}</td>
+      <td>${ipCell}</td>
       <td>${n.region ? `${n.flag} ${esc(n.region)}` : "—"}</td>
+      <td>${lineBadge(n)}</td>
+      <td>${riskBadge(n)}</td>
       <td>${latencyBadge(n)}</td>
       <td>${aliveBadge(n)}</td>
       <td>${esc(n.sub_name || "")}</td>
@@ -296,6 +329,36 @@ function pollTest() {
       loadNodes(true); loadOverview();
     }
   }, 600);
+}
+
+/* ---------------- IP 详细探测 ---------------- */
+async function startProbe(body) {
+  if (state.probing) return;
+  const d = await api("POST", "/api/probe", body);
+  if (!d) return;
+  state.probing = true;
+  $("#probe-progress").hidden = false;
+  toast(`开始探测 IP 情报（共 ${d.total} 个节点）`);
+  pollProbe();
+}
+
+function pollProbe() {
+  const timer = setInterval(async () => {
+    const d = await api("GET", "/api/probe/status");
+    if (!d) { clearInterval(timer); state.probing = false; return; }
+    const pct = d.total ? Math.round((d.done / d.total) * 100) : 100;
+    $("#probe-bar-fill").style.width = pct + "%";
+    $("#probe-bar-text").textContent =
+      `成功 ${d.ok} · 失败 ${d.failed} — ${d.done}/${d.total} · ${pct}%`;
+    if (d.finished && !d.running) {
+      clearInterval(timer);
+      state.probing = false;
+      setTimeout(() => { $("#probe-progress").hidden = true; }, 1500);
+      toast(d.error || `探测完成：成功 ${d.ok} / 失败 ${d.failed}`,
+            d.error ? "err" : "ok");
+      loadNodes(true); loadRegions();
+    }
+  }, 700);
 }
 
 /* ---------------- 导出 ---------------- */
@@ -551,7 +614,7 @@ $("#sub-url").addEventListener("keydown", (e) => { if (e.key === "Enter") addSub
 $("#btn-import").addEventListener("click", importNodes);
 $("#btn-apply-filter").addEventListener("click", () => loadNodes(true));
 $("#f-q").addEventListener("keydown", (e) => { if (e.key === "Enter") loadNodes(true); });
-["f-sub", "f-region", "f-alive", "f-hidden", "f-order"].forEach((id) =>
+["f-sub", "f-region", "f-alive", "f-hidden", "f-order", "f-line", "f-risk", "f-probed"].forEach((id) =>
   $("#" + id).addEventListener("change", () => loadNodes(true)));
 $("#btn-more").addEventListener("click", () => { state.offset += NODE_LIMIT; loadNodes(false); });
 $("#btn-test-all").addEventListener("click", () => startTest({ all: true }, null));
@@ -559,6 +622,15 @@ $("#btn-test-sel").addEventListener("click", () => {
   const ids = selectedIds();
   if (!ids.length) return toast("请先勾选节点", "err");
   startTest({ ids });
+});
+$("#btn-probe-all").addEventListener("click", () => {
+  if (!state.nodes.length) return toast("没有可探测的节点", "err");
+  startProbe({});
+});
+$("#btn-probe-sel").addEventListener("click", () => {
+  const ids = selectedIds();
+  if (!ids.length) return toast("请先勾选节点", "err");
+  startProbe({ ids });
 });
 $("#btn-hide-sel").addEventListener("click", () => batch("hide"));
 $("#btn-unhide-sel").addEventListener("click", () => batch("unhide"));

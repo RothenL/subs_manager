@@ -221,7 +221,8 @@ class Store:
 
     # ==================== 节点 ====================
     def list_nodes(self, sub_id=None, alive=None, region_name="", q="",
-                   hidden=None, limit=500, offset=0, order="id") -> list[dict]:
+                   hidden=None, limit=500, offset=0, order="id",
+                   line_type="", risk_level="", probed=None) -> list[dict]:
         sql = "SELECT * FROM nodes WHERE 1=1"
         params: list = []
         if sub_id:
@@ -236,12 +237,22 @@ class Store:
         if hidden is not None:
             sql += " AND hidden=?"
             params.append(hidden)
+        if line_type:
+            sql += " AND line_type=?"
+            params.append(line_type)
+        if risk_level:
+            sql += " AND risk_level=?"
+            params.append(risk_level)
+        if probed is not None:
+            # probed=1 已探测成功（有 IP），probed=0 未探测
+            sql += " AND ip<>''" if probed else " AND ip=''"
         if q:
-            sql += " AND (name LIKE ? OR host LIKE ?)"
-            params.extend([f"%{q}%", f"%{q}%"])
+            sql += " AND (name LIKE ? OR host LIKE ? OR ip LIKE ?)"
+            params.extend([f"%{q}%", f"%{q}%", f"%{q}%"])
         order_sql = {
             "id": "id ASC", "-id": "id DESC", "name": "name ASC",
             "latency": "CASE WHEN alive=1 THEN 0 ELSE 1 END, latency ASC, id ASC",
+            "risk": "CASE WHEN risk_score<0 THEN 1 ELSE 0 END, risk_score ASC, id ASC",
         }.get(order, "id ASC")
         sql += f" ORDER BY {order_sql} LIMIT ? OFFSET ?"
         params += [int(limit), int(offset)]
@@ -389,6 +400,13 @@ class Store:
                 "protocol": r["protocol"], "name": r["name"], "host": r["host"],
                 "port": r["port"], "detail": _json.loads(r["detail"] or "{}"),
                 "raw": r["raw"], "region": r["region"], "flag": r["flag"],
+                # IP 情报（导出时写入注释/元数据）
+                "ip": r.get("ip") or "", "ip_country": r.get("ip_country") or "",
+                "ip_cc": r.get("ip_cc") or "", "ip_city": r.get("ip_city") or "",
+                "ip_isp": r.get("ip_isp") or "", "ip_asn": r.get("ip_asn") or "",
+                "line_type": r.get("line_type") or "",
+                "risk_score": r.get("risk_score", -1),
+                "risk_level": r.get("risk_level") or "",
             })
         return out
 

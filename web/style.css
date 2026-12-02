@@ -353,6 +353,25 @@ button.link:hover { background: none; text-decoration: underline; box-shadow: no
 .badge.latency-mid { color: var(--amber); text-shadow: 0 0 10px rgba(255, 185, 40, .5); }
 .badge.latency-bad { color: var(--red); }
 
+/* 线路类型 */
+.badge.line-res { color: var(--green); border-color: rgba(57, 255, 136, .35); background: rgba(57, 255, 136, .07); }
+.badge.line-mob { color: #5ce1e6; border-color: rgba(92, 225, 230, .35); background: rgba(92, 225, 230, .07); }
+.badge.line-host { color: var(--amber); border-color: rgba(255, 185, 40, .35); background: rgba(255, 185, 40, .07); }
+.badge.line-proxy { color: var(--red); border-color: rgba(255, 71, 105, .35); background: rgba(255, 71, 105, .07); }
+
+/* 风险等级 */
+.badge.risk-low { color: var(--green); border-color: rgba(57, 255, 136, .4); }
+.badge.risk-mid { color: var(--amber); border-color: rgba(255, 185, 40, .4); }
+.badge.risk-high { color: var(--red); border-color: rgba(255, 71, 105, .45); text-shadow: 0 0 10px rgba(255, 71, 105, .5); }
+
+button.accent-ip {
+  border-color: rgba(169, 123, 255, .45); color: var(--violet);
+}
+button.accent-ip:hover {
+  background: var(--violet); border-color: var(--violet); color: #0a0512;
+  box-shadow: 0 0 22px -4px var(--violet);
+}
+
 /* ===================== 登录页 ===================== */
 .login-body {
   display: grid; place-items: center; min-height: 100vh; padding: 24px;
