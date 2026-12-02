@@ -1,6 +1,6 @@
 services:
   sbm:
-    image: ghcr.io/YOUR_GITHUB_USER/sbs_manager:latest
+    image: ghcr.io/RothenL/subs_manager:latest
     # 在仓库目录本地构建时，注释掉上面的 image，改用：
     # build: .
     container_name: sbm

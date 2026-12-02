@@ -15,7 +15,7 @@ FROM python:3.13-alpine
 
 LABEL org.opencontainers.image.title="SBM 订阅节点管理器" \
       org.opencontainers.image.description="轻量级代理订阅与节点管理器" \
-      org.opencontainers.image.source="https://github.com/USER/REPO" \
+      org.opencontainers.image.source="https://github.com/RothenL/subs_manager" \
       org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONUNBUFFERED=1 \
