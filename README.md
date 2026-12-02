@@ -109,40 +109,6 @@ docker run -d --name sbm -p 127.0.0.1:8787:8787 -v "$(pwd)/data:/data" sbm:sbs_m
 
 GHCR 对镜像路径强制小写，所以是 `ghcr.io/rothenl/subs_manager`（GitHub 用户名 `RothenL` 显示时保留大小写，但镜像地址必须小写）。
 
-## 认证与首次推送
-
-GitHub 已**禁用密码认证**，`git push` 使用 HTTPS 时必须提供 Personal Access Token（PAT）：
-
-1. 打开 https://github.com/settings/tokens → Generate new token (classic)
-2. 勾选 scope：**`repo`**（推送代码必需）和 **`write:packages`**（如要手动推镜像）
-3. 生成后复制 token（只显示一次）
-4. 推送时用户名填 `RothenL`，**密码位置粘贴 token**
-
-```bash
-git remote add origin https://github.com/RothenL/subs_manager.git
-git push -u origin main
-```
-
-为避免每次输入，可让 Git 记住凭据：
-
-```bash
-# Windows 版 Git 自带凭据管理器，首次输入后自动保存
-git config --global credential.helper manager
-```
-
-首次 push 成功后，`ci.yml` 自动运行测试；`docker.yml` 会构建并推送镜像到 `ghcr.io/rothenl/subs_manager`（`:main` 与 `:latest`）。之后到仓库 Packages 页面把镜像可见性改为 Public 才能公开拉取。
-
----
-
-## 配置说明（历史占位符）
-
-以下为仓库通用说明，本项目实际值已填好，无需再改。
-
-| 文件 | 占位符 | 改成 |
-|---|---|---|
-| `Dockerfile` | `USER/REPO` | 你的 `用户名/仓库名` |
-| `docker-compose.yml` | `YOUR_GITHUB_USER` | 你的 GitHub 用户名 |
-
 ## 使用说明
 
 1. **订阅**：填入机场/自建订阅链接 → 添加（自动后台拉取）；或粘贴节点 URI / base64 / Clash YAML 手动导入。
