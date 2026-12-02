@@ -1,4 +1,5 @@
 """定时更新调度器：后台线程周期检查到期订阅并拉取更新。"""
+import sys
 import threading
 import traceback
 from datetime import datetime
@@ -6,8 +7,27 @@ from datetime import datetime
 from . import config
 
 
+def _ensure_utf8_stdio() -> None:
+    """控制台编码不支持中文（如 Windows 的 cp1252）时，切换为 UTF-8。
+
+    这一步在导入期完成，保证后续所有 print 都不会因编码问题崩溃。
+    容错：某些环境（如被重定向的管道）不支持 reconfigure，忽略即可。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        enc = (getattr(stream, "encoding", "") or "").lower().replace("-", "")
+        if enc in ("utf8", "utf_8", ""):
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+_ensure_utf8_stdio()
+
+
 def log(msg: str) -> None:
-    """简易日志：控制台 + 文件。"""
+    """简易日志：控制台 + 文件。任何输出失败都不能影响主流程。"""
     line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
     try:
         with open(config.LOG_PATH, "a", encoding="utf-8") as f:
@@ -16,8 +36,12 @@ def log(msg: str) -> None:
         pass
     try:
         print(line, flush=True)
-    except OSError:
-        pass
+    except (UnicodeEncodeError, ValueError, OSError):
+        # 最后的兜底：转义成 ASCII 也要把信息吐出来
+        try:
+            print(line.encode("ascii", "backslashreplace").decode("ascii"), flush=True)
+        except (UnicodeEncodeError, ValueError, OSError):
+            pass
 
 
 class Scheduler:
