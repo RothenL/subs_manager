@@ -22,6 +22,33 @@ from sbm.server import create_server
 from sbm.store import Store
 
 
+def _warn_ephemeral_data() -> None:
+    """容器内若数据目录未挂载卷，提示数据会在容器删除后丢失。
+
+    判断方式：读取环境变量 SBM_DATA_DIR，若为容器默认的 /data 且该路径
+    没有对应的挂载点，则给出明确警告。
+    """
+    data_dir = os.environ.get("SBM_DATA_DIR")
+    if not data_dir:
+        return  # 非容器环境，数据在项目目录下，无需提示
+    try:
+        # 容器内 /proc/self/mountinfo 能看到真实挂载点
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
+            mounts = [line.split()[4] for line in f if len(line.split()) > 4]
+    except OSError:
+        return  # 非 Linux 或无法读取，跳过
+    real = os.path.realpath(data_dir)
+    if real in mounts:
+        return  # 已挂载，数据安全
+    log("=" * 62)
+    log(f"警告: 数据目录 {data_dir} 未挂载持久化卷！")
+    log("容器被删除或重建后，数据库与节点信息将全部丢失。")
+    log("请使用以下方式启动（compose 已默认配置）：")
+    log("  docker run -v $(pwd)/data:/data ...")
+    log("  docker compose up -d")
+    log("=" * 62)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SBM 订阅节点管理器")
     ap.add_argument("--host", default=None, help="监听地址（默认取环境变量/设置/127.0.0.1）")
@@ -49,6 +76,9 @@ def main() -> None:
 
     url = f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}"
     log(f"SBM 订阅节点管理器 v{config.VERSION} 已启动: {url}")
+    # 打印真实数据路径，便于确认数据存在哪里、是否被正确挂载
+    log(f"数据目录: {config.DATA_DIR}（数据库 {store.db.path}）")
+    _warn_ephemeral_data()
     if host == "0.0.0.0":
         log("警告: 正在监听所有网卡，局域网内任何设备均可访问本服务")
     if not args.no_browser:

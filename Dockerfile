@@ -35,7 +35,9 @@ COPY --from=builder /src/run.py ./
 RUN mkdir -p /data && chown -R sbm:sbm /app /data
 USER sbm
 
-VOLUME ["/data"]
+# 注意：这里刻意不声明 VOLUME /data。
+# 声明 VOLUME 会让每次 `docker run` 自动创建匿名卷，重跑后数据看似"丢失"。
+# 持久化请由使用者显式挂载（compose 已配置 ./data:/data），见 README「数据持久化」。
 EXPOSE 8787
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

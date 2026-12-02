@@ -67,10 +67,74 @@ docker run -d --name sbm -p 127.0.0.1:8787:8787 -v "$(pwd)/data:/data" sbm:sbs_m
 镜像要点：
 
 - 基于 `python:3.13-alpine`，无第三方依赖，镜像约 60MB
-- **非 root 运行**（`sbm` 用户），数据卷挂载在 `/data`
+- **非 root 运行**（`sbm` 用户），数据目录 `/data`
 - 内置 `HEALTHCHECK`，每 30 秒探测 `/api/overview`
 - 构建阶段会先跑一遍单元测试，测试不过镜像不会产出
 - 容器内默认 `SBM_HOST=0.0.0.0`；**安全**依赖宿主机端口绑定 `127.0.0.1:8787:8787`，不要直接暴露公网
+
+### ⚠️ 数据持久化（重要）
+
+**`-v "$(pwd)/data:/data"` 这一段不能省**。省略后数据会写进容器内部，容器一删或镜像重拉，所有订阅和节点就没了。
+
+镜像**刻意没有声明 `VOLUME /data`**。声明 `VOLUME` 会让 Docker 在每次 `docker run` 时自动创建匿名卷（形如 `3f2a9c...`），重新拉镜像重跑会生成**新的匿名卷**，旧数据虽然还在磁盘上却不会被使用——这正是“重新拉取镜像后数据全没了”的常见原因。
+
+正确做法是显式绑定宿主机目录：
+
+```bash
+# ✅ 正确：数据存在宿主机 ./data，重建容器/升级镜像都不受影响
+docker run -d --name sbm -p 127.0.0.1:8787:8787 -v "$(pwd)/data:/data" ghcr.io/rothenl/subs_manager:latest
+
+# ❌ 错误：没挂载，数据随容器消失
+docker run -d --name sbm -p 127.0.0.1:8787:8787 ghcr.io/rothenl/subs_manager:latest
+```
+
+程序启动时会打印真实数据路径，并在检测到 `/data` 未挂载时输出醒目警告：
+
+```
+[时间] 数据目录: /data（数据库 /data/sbm.db）
+[时间] ==============================================================
+[时间] 警告: 数据目录 /data 未挂载持久化卷！
+[时间] 容器被删除或重建后，数据库与节点信息将全部丢失。
+```
+
+启动后确认一下：
+
+```bash
+docker logs sbm | grep 数据目录
+ls -la ./data          # 宿主机应能看到 sbm.db
+```
+
+### 升级镜像
+
+只要挂载了数据卷，升级是安全的：
+
+```bash
+docker pull ghcr.io/rothenl/subs_manager:latest
+docker compose up -d          # 或 docker rm -f sbm && 重新 run，务必带 -v
+```
+
+### 备份与恢复
+
+数据就是单个 SQLite 文件，直接复制即可：
+
+```bash
+# 备份
+docker compose stop
+cp -r ./data ./data.bak.$(date +%Y%m%d)
+docker compose start
+
+# 恢复
+docker compose stop
+rm -rf ./data && cp -r ./data.bak.20260101 ./data
+docker compose start
+```
+
+如果之前用 `docker run` 没挂载，数据可能残留在匿名卷里，可以列出来看看：
+
+```bash
+docker volume ls -qf dangling=true
+# 逐个检查：docker run --rm -v <卷名>:/v alpine ls -la /v
+```
 
 ## GitHub Actions
 
