@@ -40,8 +40,22 @@ def say(*args) -> None:
 
 
 def get(path: str, timeout: float = 5.0):
-    with urllib.request.urlopen(BASE + path, timeout=timeout) as resp:
-        return resp.status, resp.read()
+    """带瞬态端口占用重试的 GET（Windows 高频短连接偶发 WinError 10048）。"""
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(BASE + path, timeout=timeout) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError:
+            raise
+        except urllib.error.URLError as e:
+            reason = getattr(e, "reason", None)
+            if (isinstance(reason, OSError)
+                    and getattr(reason, "errno", None) in (98, 10048)
+                    and attempt < 2):
+                time.sleep(0.2)
+                continue
+            raise
+    raise RuntimeError("unreachable")
 
 
 def main() -> int:

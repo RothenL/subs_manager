@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, ".")
@@ -14,6 +15,27 @@ from sbm import config, yamlite  # noqa: E402
 from sbm.db import DB  # noqa: E402
 from sbm.server import create_server  # noqa: E402
 from sbm.store import Store  # noqa: E402
+
+# Windows 上高频短连接偶发端口占用（TIME_WAIT），属瞬态错误，重试即可
+_TRANSIENT_ERRNOS = (98, 10048)  # EADDRINUSE(Linux) / WSAEADDRINUSE(Windows)
+
+
+def _open_retry(req, timeout=10, attempts=3):
+    """urlopen 带瞬态端口占用重试；HTTP 4xx/5xx（HTTPError）不重试。"""
+    for attempt in range(attempts):
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError:
+            raise
+        except urllib.error.URLError as e:
+            reason = getattr(e, "reason", None)
+            if (isinstance(reason, OSError)
+                    and getattr(reason, "errno", None) in _TRANSIENT_ERRNOS
+                    and attempt < attempts - 1):
+                time.sleep(0.2)
+                continue
+            raise
+    raise RuntimeError("unreachable")
 
 CONTENT = "\n".join([
     "ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ=@192.0.2.1:443#香港01",
@@ -61,12 +83,12 @@ class TestAPI(unittest.TestCase):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(cls.base + path, data=data, method=method,
                                      headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with _open_retry(req, timeout=10) as resp:
             return resp.status, json.loads(resp.read().decode())
 
     @classmethod
     def _get_text(cls, path):
-        with urllib.request.urlopen(cls.base + path, timeout=10) as resp:
+        with _open_retry(urllib.request.Request(cls.base + path), timeout=10) as resp:
             return resp.read().decode()
 
     def test_01_overview_empty(self):

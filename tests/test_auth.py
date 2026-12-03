@@ -108,19 +108,37 @@ class TestAuthHTTP(unittest.TestCase):
         op = opener if follow else urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(opener.handlers and http.cookiejar.CookieJar() or http.cookiejar.CookieJar()),
             NoRedirect)
-        try:
-            with op.open(req, timeout=10) as resp:
-                raw = resp.read()
-                ctype = resp.headers.get("Content-Type", "")
-                if "json" in ctype:
-                    return resp.status, json.loads(raw)
-                return resp.status, raw
-        except urllib.error.HTTPError as e:
-            raw = e.read()
+        resp = None
+        for attempt in range(3):
             try:
-                return e.code, json.loads(raw)
+                resp = op.open(req, timeout=10)
+                break
+            except urllib.error.HTTPError as e:
+                resp = e  # HTTPError 本身就是响应对象（.code / .read()），不重试
+                break
+            except urllib.error.URLError as e:
+                # Windows 高频短连接偶发端口占用（TIME_WAIT），瞬态错误重试即可
+                reason = getattr(e, "reason", None)
+                if (isinstance(reason, OSError)
+                        and getattr(reason, "errno", None) in (98, 10048)
+                        and attempt < 2):
+                    time.sleep(0.2)
+                    continue
+                raise
+        if resp is None:
+            raise AssertionError("请求未产生响应")
+        if isinstance(resp, urllib.error.HTTPError):
+            raw = resp.read()
+            try:
+                return resp.code, json.loads(raw)
             except ValueError:
-                return e.code, raw
+                return resp.code, raw
+        with resp:
+            raw = resp.read()
+            ctype = resp.headers.get("Content-Type", "")
+            if "json" in ctype:
+                return resp.status, json.loads(raw)
+            return resp.status, raw
 
     # ---------- 未设置密码时：应可自由访问 ----------
     def test_01_no_password_allows_access(self):
