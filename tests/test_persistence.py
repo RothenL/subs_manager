@@ -118,9 +118,16 @@ class TestPersistence(unittest.TestCase):
 
 class TestDockerfileNoVolume(unittest.TestCase):
     def test_dockerfile_has_no_volume_directive(self):
-        """Dockerfile 不应声明 VOLUME，否则会造成匿名卷导致数据看似丢失。"""
+        """Dockerfile 不应声明 VOLUME，否则会造成匿名卷导致数据看似丢失。
+
+        注意：Dockerfile 被 .dockerignore 排除在构建上下文之外，
+        因此在 Docker 构建阶段（builder 跑测试）它不存在——此时跳过，
+        只有在完整检出（本地 / CI）时才执行检查。
+        """
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         path = os.path.join(root, "Dockerfile")
+        if not os.path.exists(path):
+            self.skipTest("Dockerfile 不在当前上下文（.dockerignore 排除，容器内属正常）")
         with open(path, encoding="utf-8") as f:
             lines = f.readlines()
         for lineno, line in enumerate(lines, 1):
