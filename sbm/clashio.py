@@ -431,13 +431,18 @@ def node_to_clash_proxy(node: dict) -> dict:
             out["sni"] = d["sni"]
         out["udp-relay-mode"] = d.get("udp_relay_mode", "native")
     elif p == "socks":
+        # Clash/mihomo 没有 "socks" 类型，必须写 "socks5"
+        out["type"] = "socks5"
         if d.get("username"):
             out["username"] = d["username"]
         if d.get("password"):
             out["password"] = d["password"]
         out["udp"] = True
-    elif p == "http":
+    elif p in ("http", "https"):
+        # Clash/mihomo 没有 "https" 代理类型，HTTPS 走 http + tls
         out["type"] = "http"
+        if p == "https" or d.get("tls"):
+            out["tls"] = True
         if d.get("username"):
             out["username"] = d["username"]
         if d.get("password"):

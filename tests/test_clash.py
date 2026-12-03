@@ -131,6 +131,40 @@ class TestClashExport(unittest.TestCase):
         names = [p["name"] for p in cfg["proxies"]]
         self.assertEqual(len(names), len(set(names)))
 
+    def test_socks_exports_as_clash_socks5(self):
+        """Clash/mihomo 没有 socks 类型，导出必须写 socks5。
+
+        回归：此前导出 type: socks 导致客户端报“无效的type socks”。
+        """
+        nodes = [uri.parse_uri("socks://user:pw@1.2.3.4:1080#SOCKS节点")]
+        cfg = clashio.build_clash_config(nodes, SETTINGS)
+        proxy = cfg["proxies"][0]
+        self.assertEqual(proxy["type"], "socks5")
+        self.assertEqual(proxy["username"], "user")
+        self.assertEqual(proxy["password"], "pw")
+        self.assertTrue(proxy["udp"])
+        # YAML 往返后类型不变
+        data = yamlite.loads(yamlite.dumps(cfg))
+        self.assertEqual(data["proxies"][0]["type"], "socks5")
+
+    def test_socks5_import_export_roundtrip(self):
+        """Clash socks5 导入 → 内部 socks → 导出仍是 socks5。"""
+        text = "proxies:\n  - {name: SK, type: socks5, server: 1.2.3.4, port: 1080}\n"
+        nodes = clashio.parse_clash_proxies(text)
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0]["protocol"], "socks")
+        proxy = clashio.node_to_clash_proxy(nodes[0])
+        self.assertEqual(proxy["type"], "socks5")
+
+    def test_https_exports_as_http_tls(self):
+        """Clash 没有 https 代理类型，应导出为 http + tls。"""
+        nodes = [uri.parse_uri("https://user:pw@1.2.3.4:443#HTTPS代理")]
+        cfg = clashio.build_clash_config(nodes, SETTINGS)
+        proxy = cfg["proxies"][0]
+        self.assertEqual(proxy["type"], "http")
+        self.assertTrue(proxy["tls"])
+        self.assertEqual(proxy["username"], "user")
+
     def test_singbox_export(self):
         import json
         cfg = clashio.build_singbox_config(_make_nodes(), {})
