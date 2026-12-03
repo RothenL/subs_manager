@@ -359,6 +359,17 @@ button.link:hover { background: none; text-decoration: underline; box-shadow: no
 .badge.line-host { color: var(--amber); border-color: rgba(255, 185, 40, .35); background: rgba(255, 185, 40, .07); }
 .badge.line-proxy { color: var(--red); border-color: rgba(255, 71, 105, .35); background: rgba(255, 71, 105, .07); }
 
+/* 原生 / 广播 IP */
+.badge.native-ip {
+  color: var(--green); border-color: rgba(57, 255, 136, .45);
+  background: rgba(57, 255, 136, .08);
+  text-shadow: 0 0 10px rgba(57, 255, 136, .5);
+}
+.badge.broadcast-ip {
+  color: var(--amber); border-color: rgba(255, 185, 40, .45);
+  background: rgba(255, 185, 40, .08);
+}
+
 /* 风险等级 */
 .badge.risk-low { color: var(--green); border-color: rgba(57, 255, 136, .4); }
 .badge.risk-mid { color: var(--amber); border-color: rgba(255, 185, 40, .4); }

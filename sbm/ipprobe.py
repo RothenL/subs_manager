@@ -1,14 +1,16 @@
-"""IP 情报：域名解析、归属地查询、风险评分与线路类型判定。
+"""IP 情报：域名解析、归属地查询、原生/广播判定、风险评分与线路类型。
 
-支持多个数据源，可在设置中切换：
-- ip-api   免费，无需 Key，45 次/分钟；返回 country/city/isp/as/proxy/hosting/mobile
-- ipinfo   需要 Token（免费 Lite 无配额限制，但只有国家与 ASN；
-            付费版 Core/Plus 才有 privacy.is_hosting / is_proxy 与城市字段）
+多数据源交叉验证，参考 xykt/IPQuality 的思路：
+- ipapi   : ip-api.com 免费接口，返回 country/city/isp/as/proxy/hosting/mobile
+- ipinfo  : ipinfo.io widget/demo 接口，**无需 Token** 即返回完整隐私字段
+            privacy.vpn / proxy / tor / relay / hosting 与 asn.type
+- ipinfo-token : 付费 Core 接口（填了 Token 才用），含 city 与 privacy
 
-风险分数按可用字段加权计算，0-100，分数越高越容易被风控。
+风险分数由多源加权并交叉验证，0-100，分数越高越容易被风控。
 """
 import ipaddress
 import json
+import re
 import socket
 import threading
 import time
@@ -18,11 +20,17 @@ import urllib.request
 # 数据源标识
 PROVIDER_IPAPI = "ip-api"
 PROVIDER_IPINFO = "ipinfo"
+# 交叉验证：同时查询多个源，综合结论
+PROVIDER_BOTH = "both"
 
-# ip-api 免费接口限速：45 次/分钟，保守留余量
+ALL_PROVIDERS = (PROVIDER_BOTH, PROVIDER_IPINFO, PROVIDER_IPAPI)
+
 IPAPI_RATE_PER_MIN = 40
 IPAPI_FIELDS = ("status,message,query,country,countryCode,regionName,city,isp,org,as,asname,"
                 "proxy,hosting,mobile")
+
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36")
 
 # 线路类型
 TYPE_RESIDENTIAL = "residential"   # 家宽
@@ -39,6 +47,13 @@ TYPE_LABELS = {
     TYPE_UNKNOWN: "未知",
 }
 
+# 原生 / 广播
+NATIVE_UNKNOWN = ""
+NATIVE_TRUE = "native"        # 使用地与注册地一致
+NATIVE_FALSE = "broadcast"    # 使用地与注册地不一致
+
+NATIVE_LABELS = {NATIVE_TRUE: "原生", NATIVE_FALSE: "广播"}
+
 # 常见云厂商/机房 ASN 关键词，用于无隐私字段时的启发式判定
 _CLOUD_KEYWORDS = (
     "AMAZON", "AWS", "GOOGLE", "MICROSOFT", "AZURE", "DIGITALOCEAN", "VULTR",
@@ -47,7 +62,6 @@ _CLOUD_KEYWORDS = (
     "LEASEWEB", "VPS", "HOSTING", "SERVER", "DATA CENTER", "DATACENTER", "CLOUD",
 )
 
-# 常见移动运营商关键词
 _MOBILE_KEYWORDS = ("MOBILE", "CELLULAR", "WIRELESS", "TELECOM", "CHINA UNICOM", "CMCC")
 
 
@@ -104,9 +118,18 @@ class RateLimiter:
             time.sleep(max(wait, 0.05))
 
 
-# ip-api 与 ipinfo 各用一个限流器（ipinfo 免费版无限制）
 _ipapi_limiter = RateLimiter(IPAPI_RATE_PER_MIN)
-_ipinfo_limiter = RateLimiter(0)
+_ipinfo_limiter = RateLimiter(60)  # 保守限制，实测无硬性配额
+
+
+def _http_json(url: str, headers: dict, timeout: float) -> dict | None:
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 # ============================ 数据源：ip-api ============================
@@ -114,16 +137,12 @@ _ipinfo_limiter = RateLimiter(0)
 def _query_ipapi(ip: str, timeout: float) -> dict | None:
     url = f"http://ip-api.com/json/{ip}?fields={IPAPI_FIELDS}&lang=zh-CN"
     _ipapi_limiter.acquire()
-    req = urllib.request.Request(url, headers={"User-Agent": "SBM/0.1"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-        return None
-    if data.get("status") != "success":
+    data = _http_json(url, {"User-Agent": "SBM/0.1"}, timeout)
+    if not data or data.get("status") != "success":
         return None
     as_field = str(data.get("as") or "")
     return {
+        "source": PROVIDER_IPAPI,
         "country": data.get("country") or "",
         "country_code": (data.get("countryCode") or "").upper(),
         "region": data.get("regionName") or "",
@@ -134,95 +153,182 @@ def _query_ipapi(ip: str, timeout: float) -> dict | None:
         "proxy": bool(data.get("proxy")),
         "hosting": bool(data.get("hosting")),
         "mobile": bool(data.get("mobile")),
-        "has_privacy": True,   # ip-api 始终返回 privacy 相关字段
+        "vpn": None, "tor": None, "relay": None, "anycast": None,
+        # ip-api 不提供注册地，无法判定原生/广播
+        "registered_cc": "",
+        "has_privacy": True,
     }
 
 
 # ============================ 数据源：ipinfo ============================
 
-def _query_ipinfo(ip: str, timeout: float, token: str) -> dict | None:
-    """查询 ipinfo。
+def _query_ipinfo_widget(ip: str, timeout: float) -> dict | None:
+    """ipinfo.io/widget/demo/{ip}：无需 Token，返回完整隐私字段。
 
-    有 Token 时优先 Core/Plus 新版接口（含 privacy/city）；
-    无 Token 时回退老版免费接口 ipinfo.io/{ip}/json（含城市与 org，无隐私字段）。
+    注意：该接口有速率限制（超限返回 429），调用方应做降级处理。
     """
-    if token:
-        headers = {"Authorization": f"Bearer {token}", "User-Agent": "SBM/0.1"}
-        for endpoint in ("lookup", "lite"):
-            _ipinfo_limiter.acquire()
-            req = urllib.request.Request(f"https://api.ipinfo.io/{endpoint}/{ip}", headers=headers)
-            try:
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-                continue
-            if not isinstance(data, dict) or not data:
-                continue
-            if endpoint == "lookup":
-                privacy = data.get("privacy") or {}
-                asn_obj = data.get("asn") or {}
-                asn_str = str(asn_obj.get("asn") or data.get("asn") or "")
-                return {
-                    "country": data.get("country") or "",
-                    "country_code": (data.get("country_code") or "").upper(),
-                    "region": data.get("region") or "",
-                    "city": data.get("city") or "",
-                    "isp": data.get("org") or asn_obj.get("name") or "",
-                    "asn": asn_str if asn_str.startswith("AS") else (f"AS{asn_str}" if asn_str else ""),
-                    "asname": asn_obj.get("name") or "",
-                    "proxy": bool(privacy.get("vpn") or privacy.get("proxy") or privacy.get("tor")),
-                    "hosting": bool(privacy.get("hosting")),
-                    "mobile": bool(privacy.get("relay")),
-                    "has_privacy": bool(privacy),
-                }
-            # Lite：只有国家与 ASN
-            return {
-                "country": data.get("country") or "",
-                "country_code": (data.get("country_code") or "").upper(),
-                "region": "", "city": "",
-                "isp": data.get("as_name") or "",
-                "asn": data.get("asn") or "",
-                "asname": data.get("as_name") or "",
-                "proxy": None, "hosting": None, "mobile": None,
-                "has_privacy": False,
-            }
-    # 无 Token：老版免费接口（无需鉴权，含 city 与 org）
     _ipinfo_limiter.acquire()
-    req = urllib.request.Request(f"https://ipinfo.io/{ip}/json",
-                                 headers={"User-Agent": "SBM/0.1", "Accept": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+    data = _http_json(f"https://ipinfo.io/widget/demo/{ip}",
+                      {"User-Agent": BROWSER_UA, "Accept": "application/json",
+                       "Referer": "https://ipinfo.io/"}, timeout)
+    if not data:
         return None
-    if not isinstance(data, dict) or data.get("error"):
+    d = data.get("data") or {}
+    if not d:
         return None
-    org = str(data.get("org") or "")
-    asn, _, asname = org.partition(" ")
+    privacy = d.get("privacy") or {}
+    asn_obj = d.get("asn") or {}
+    org = str(d.get("org") or "")
+    asn_str = str(asn_obj.get("asn") or "")
+    if not asn_str and org.startswith("AS"):
+        asn_str = org.split(" ")[0]
     return {
-        "country": data.get("country") or "",
-        "country_code": (data.get("country") or "").upper(),
-        "region": data.get("region") or "",
-        "city": data.get("city") or "",
-        "isp": asname or org,
-        "asn": asn if asn.startswith("AS") else "",
-        "asname": asname or org,
-        "proxy": None, "hosting": None, "mobile": None,
-        "has_privacy": False,
+        "source": PROVIDER_IPINFO,
+        "country": d.get("country") or "",
+        # widget 的 country 是 2 字母代码
+        "country_code": (d.get("country") or "").upper(),
+        "region": d.get("region") or "",
+        "city": d.get("city") or "",
+        "isp": d.get("company", {}).get("name") or asn_obj.get("name") or org,
+        "asn": asn_str,
+        "asname": asn_obj.get("name") or org,
+        "proxy": bool(privacy.get("proxy")),
+        "hosting": bool(privacy.get("hosting")),
+        "mobile": bool(d.get("is_mobile")),
+        "vpn": bool(privacy.get("vpn")),
+        "tor": bool(privacy.get("tor")),
+        "relay": bool(privacy.get("relay")),
+        "anycast": bool(d.get("is_anycast")),
+        "anonymous": bool(d.get("is_anonymous")),
+        # widget 不返回注册地
+        "registered_cc": "",
+        "has_privacy": bool(privacy),
+        "asn_type": asn_obj.get("type") or "",
+        "company_type": (d.get("company") or {}).get("type") or "",
     }
 
 
-# ============================ 统一对外接口 ============================
-
-def lookup_ip(ip: str, provider: str = PROVIDER_IPAPI,
-              token: str = "", timeout: float = 6.0) -> dict | None:
-    """按数据源查询 IP 情报。失败返回 None。"""
-    if is_private(ip):
+def _query_ipinfo_core(ip: str, timeout: float, token: str) -> dict | None:
+    """付费 Core 接口（含 city），失败返回 None。"""
+    if not token:
         return None
-    if provider == PROVIDER_IPINFO:
-        return _query_ipinfo(ip, timeout, token)
-    return _query_ipapi(ip, timeout)
+    _ipinfo_limiter.acquire()
+    data = _http_json(f"https://api.ipinfo.io/lookup/{ip}",
+                      {"Authorization": f"Bearer {token}", "User-Agent": "SBM/0.1"}, timeout)
+    if not data:
+        return None
+    privacy = data.get("privacy") or {}
+    asn_obj = data.get("asn") or {}
+    asn_str = str(asn_obj.get("asn") or data.get("asn") or "")
+    return {
+        "source": PROVIDER_IPINFO,
+        "country": data.get("country") or "",
+        "country_code": (data.get("country_code") or "").upper(),
+        "region": data.get("region") or "",
+        "city": data.get("city") or "",
+        "isp": data.get("org") or asn_obj.get("name") or "",
+        "asn": asn_str if asn_str.startswith("AS") else (f"AS{asn_str}" if asn_str else ""),
+        "asname": asn_obj.get("name") or "",
+        "proxy": bool(privacy.get("proxy")),
+        "hosting": bool(privacy.get("hosting")),
+        "mobile": bool(data.get("is_mobile")),
+        "vpn": bool(privacy.get("vpn")),
+        "tor": bool(privacy.get("tor")),
+        "relay": bool(privacy.get("relay")),
+        "anycast": bool(data.get("is_anycast")),
+        "anonymous": bool(data.get("is_anonymous")),
+        "registered_cc": (data.get("registered_country") or "").upper(),
+        "has_privacy": bool(privacy),
+        "asn_type": asn_obj.get("type") or "",
+        "company_type": (data.get("company") or {}).get("type") or "",
+    }
 
+
+def _query_ipinfo(ip: str, timeout: float, token: str = "") -> dict | None:
+    """ipinfo：优先付费接口（如有 Token），否则用 widget 免费接口。"""
+    if token:
+        core = _query_ipinfo_core(ip, timeout, token)
+        if core:
+            return core
+    return _query_ipinfo_widget(ip, timeout)
+
+
+# ============================ 注册地：RDAP ============================
+
+# RDAP 由各 RIR 官方提供，免费无配额，用于判定原生/广播 IP。
+# 但部分 RIR（如 ARIN）的实体数据缺少 adr 字段，此时返回空。
+_rdap_limiter = RateLimiter(100)
+
+
+def _rdap_country(ip: str, timeout: float = 6.0) -> str:
+    """从 RDAP 提取 IP 的注册国家代码。失败返回空串。"""
+    _rdap_limiter.acquire()
+    data = _http_json(f"https://rdap.org/ip/{ip}",
+                      {"User-Agent": "SBM/0.1", "Accept": "application/rdap+json"}, timeout)
+    if not data:
+        return ""
+    if data.get("country"):
+        return str(data["country"]).upper()[:2]
+
+    def _from_entity(ent: dict) -> str:
+        vcard = ent.get("vcardArray")
+        if not isinstance(vcard, list) or len(vcard) < 2:
+            return ""
+        for item in vcard[1]:
+            if not (isinstance(item, list) and item and item[0] == "adr" and len(item) > 3):
+                continue
+            adr = item[3]
+            if isinstance(adr, list) and len(adr) >= 7 and adr[6]:
+                val = str(adr[6]).strip().upper()
+                return val[:2] if len(val) == 2 else ""
+            if isinstance(adr, str):
+                m = re.search(r"\b([A-Z]{2})\b\s*$", adr)
+                if m:
+                    return m.group(1)
+        return ""
+
+    for ent in data.get("entities") or []:
+        cc = _from_entity(ent)
+        if cc:
+            return cc
+        for sub in ent.get("entities") or []:
+            cc = _from_entity(sub)
+            if cc:
+                return cc
+    return ""
+
+
+# ============================ 多源合并 ============================
+
+def merge_sources(results: list[dict]) -> dict:
+    """合并多源结果：取信息最全的为主，隐私标记取"任一为真"。"""
+    valid = [r for r in results if r]
+    if not valid:
+        return {}
+    # 主源：优先带隐私字段且字段齐全的
+    primary = max(valid, key=lambda r: (
+        bool(r.get("has_privacy")), bool(r.get("registered_cc")),
+        bool(r.get("city")), bool(r.get("asn"))))
+    merged = dict(primary)
+    merged["sources"] = [r.get("source") or PROVIDER_IPAPI for r in valid]
+
+    # 布尔风险标记：任一源为真即视为真（保守策略，宁可误报不可漏报）
+    for key in ("proxy", "hosting", "mobile", "vpn", "tor", "relay"):
+        vals = [r.get(key) for r in valid if r.get(key) is not None]
+        if vals:
+            merged[key] = any(vals)
+
+    # 补齐主源缺失的字段
+    for key in ("country_code", "region", "city", "isp", "asn", "asname", "registered_cc"):
+        if not merged.get(key):
+            for r in valid:
+                if r.get(key):
+                    merged[key] = r[key]
+                    break
+    return merged
+
+
+# ============================ 判定逻辑 ============================
 
 def _heuristic_from_asn(asname: str) -> tuple[bool | None, bool | None]:
     """无隐私字段时，用 ASN 名称猜测 (hosting, mobile)。"""
@@ -237,13 +343,13 @@ def _heuristic_from_asn(asname: str) -> tuple[bool | None, bool | None]:
 def classify_type(info: dict) -> str:
     """判定线路类型，优先级：机房 > 代理 > 移动 > 家宽。
 
-    注意：ip-api 等数据源会把部分数据中心 IP（如 8.8.8.8）同时标记为 proxy，
-    这类误报很常见。因此当 hosting 与 proxy 同时为真时，优先判为机房——
+    注意：数据源常把数据中心 IP（如 8.8.8.8）同时标记为 proxy，
+    这类误报很常见。因此当 hosting 与 proxy 同时为真时优先判为机房——
     自建代理通常跑在机房 IP 上，用户更关心"是不是机房"这一事实。
     """
     if info.get("hosting"):
         return TYPE_HOSTING
-    if info.get("proxy"):
+    if info.get("proxy") or info.get("vpn") or info.get("tor") or info.get("relay"):
         return TYPE_PROXY
     if info.get("mobile"):
         return TYPE_MOBILE
@@ -252,11 +358,24 @@ def classify_type(info: dict) -> str:
     return TYPE_UNKNOWN
 
 
+def classify_native(info: dict) -> str:
+    """原生/广播判定：比较"使用地"与"注册地"。
+
+    使用地 == 注册地 → 原生 IP（native）
+    使用地 != 注册地 → 广播 IP（broadcast）
+    缺注册地信息时无法判定，返回空串。
+    """
+    used = (info.get("country_code") or "").upper()
+    reg = (info.get("registered_cc") or "").upper()
+    if not used or not reg:
+        return NATIVE_UNKNOWN
+    return NATIVE_TRUE if used == reg else NATIVE_FALSE
+
+
 def risk_score(info: dict) -> int:
     """风险评分 0-100，越高越危险。
 
-    优先使用数据源提供的 proxy/hosting/mobile；
-    若数据源不含这些字段（如 ipinfo Lite），退化为 ASN 名称启发式。
+    多维度加权，数据源不提供隐私字段时退化为 ASN 名称启发式。
     """
     hosting = info.get("hosting")
     proxy = info.get("proxy")
@@ -269,11 +388,20 @@ def risk_score(info: dict) -> int:
         score += 60
     if proxy:
         score += 35
+    if info.get("vpn"):
+        score += 30
+    if info.get("tor"):
+        score += 45
+    if info.get("relay"):
+        score += 25
     if mobile:
         score += 20
-    if not hosting and not proxy and not mobile:
+    if info.get("abuser"):
+        score += 25
+    if not hosting and not proxy and not mobile and not info.get("vpn") and not info.get("tor"):
         score += 5  # 家宽基线（部分平台仍会标记）
 
+    # 云厂商 ASN 额外加权
     as_name = str(info.get("asname") or info.get("isp") or "").upper()
     for kw, add in (("AMAZON", 12), ("GOOGLE", 12), ("MICROSOFT", 12),
                     ("DIGITALOCEAN", 10), ("VULTR", 10), ("LINODE", 10),
@@ -292,14 +420,21 @@ def risk_level(score: int) -> str:
     return "low"
 
 
-def probe(host: str, provider: str = PROVIDER_IPAPI, token: str = "") -> dict:
-    """完整探测一个节点地址：解析 → 查询 → 评分。"""
+def probe(host: str, provider: str = PROVIDER_IPAPI, token: str = "",
+          check_native: bool = False) -> dict:
+    """完整探测一个节点地址：解析 → 多源查询 → 合并 → 判定 → 评分。
+
+    check_native=True 时额外用 RDAP 查注册地，判定原生/广播 IP
+    （每次多一次网络请求，较慢，按需开启）。
+    """
     result = {
         "ip": "", "country": "", "country_code": "", "region": "", "city": "",
         "isp": "", "asn": "", "asname": "",
         "is_proxy": 0, "is_hosting": 0, "is_mobile": 0,
+        "is_vpn": 0, "is_tor": 0, "is_relay": 0, "is_anycast": 0,
+        "native": NATIVE_UNKNOWN, "registered_cc": "",
         "line_type": TYPE_UNKNOWN, "risk_score": 0, "risk_level": "unknown",
-        "error": "", "provider": provider,
+        "sources": "", "error": "", "provider": provider,
     }
     ip = resolve_host(host)
     if not ip:
@@ -310,17 +445,28 @@ def probe(host: str, provider: str = PROVIDER_IPAPI, token: str = "") -> dict:
         result["error"] = "内网或保留地址"
         return result
 
-    info = lookup_ip(ip, provider=provider, token=token)
+    # 按 provider 选择数据源组合
+    results: list[dict] = []
+    if provider in (PROVIDER_BOTH, PROVIDER_IPINFO):
+        results.append(_query_ipinfo(ip, 8.0, token))
+    if provider in (PROVIDER_BOTH, PROVIDER_IPAPI):
+        results.append(_query_ipapi(ip, 8.0))
+
+    info = merge_sources(results)
     if not info:
         result["error"] = f"{provider} 查询失败"
         return result
 
-    # 数据源无隐私字段时用启发式补全，保证线路类型与风险分可用
+    # 无隐私字段时用启发式补全
     if info.get("hosting") is None and info.get("proxy") is None:
         hosting, mobile = _heuristic_from_asn(str(info.get("asname") or info.get("isp") or ""))
         info["hosting"] = hosting
         info["mobile"] = mobile
         info["proxy"] = False
+
+    # 注册地：数据源没给就按需走 RDAP
+    if not info.get("registered_cc") and check_native:
+        info["registered_cc"] = _rdap_country(ip)
 
     score = risk_score(info)
     result.update({
@@ -334,9 +480,16 @@ def probe(host: str, provider: str = PROVIDER_IPAPI, token: str = "") -> dict:
         "is_proxy": 1 if info.get("proxy") else 0,
         "is_hosting": 1 if info.get("hosting") else 0,
         "is_mobile": 1 if info.get("mobile") else 0,
+        "is_vpn": 1 if info.get("vpn") else 0,
+        "is_tor": 1 if info.get("tor") else 0,
+        "is_relay": 1 if info.get("relay") else 0,
+        "is_anycast": 1 if info.get("anycast") else 0,
+        "native": classify_native(info),
+        "registered_cc": info.get("registered_cc") or "",
         "line_type": classify_type(info),
         "risk_score": score,
         "risk_level": risk_level(score),
+        "sources": ",".join(info.get("sources") or []),
     })
     return result
 

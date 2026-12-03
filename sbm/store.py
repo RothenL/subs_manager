@@ -407,6 +407,11 @@ class Store:
                 "line_type": r.get("line_type") or "",
                 "risk_score": r.get("risk_score", -1),
                 "risk_level": r.get("risk_level") or "",
+                "native": r.get("native") or "",
+                "ip_reg_cc": r.get("ip_reg_cc") or "",
+                "is_vpn": r.get("is_vpn", 0), "is_tor": r.get("is_tor", 0),
+                "is_anycast": r.get("is_anycast", 0),
+                "ip_sources": r.get("ip_sources") or "",
             })
         return out
 

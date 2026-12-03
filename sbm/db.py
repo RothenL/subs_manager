@@ -1,6 +1,7 @@
 """SQLite 存储层（标准库 sqlite3，单连接 + 线程锁，足够本地应用使用）。"""
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone, timedelta
 
 from . import config
@@ -97,7 +98,15 @@ class DB:
                     risk_score  INTEGER NOT NULL DEFAULT -1,
                     risk_level  TEXT NOT NULL DEFAULT '',
                     ip_error    TEXT NOT NULL DEFAULT '',
-                    last_probe  TEXT NOT NULL DEFAULT ''
+                    last_probe  TEXT NOT NULL DEFAULT '',
+                    -- 原生/广播判定与风险因子
+                    native      TEXT NOT NULL DEFAULT '',
+                    ip_reg_cc   TEXT NOT NULL DEFAULT '',
+                    is_vpn      INTEGER NOT NULL DEFAULT 0,
+                    is_tor      INTEGER NOT NULL DEFAULT 0,
+                    is_relay    INTEGER NOT NULL DEFAULT 0,
+                    is_anycast  INTEGER NOT NULL DEFAULT 0,
+                    ip_sources  TEXT NOT NULL DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS idx_nodes_sub   ON nodes(sub_id);
                 CREATE INDEX IF NOT EXISTS idx_nodes_dedup ON nodes(dedup_key);
@@ -117,6 +126,14 @@ class DB:
                     name_filter    TEXT NOT NULL DEFAULT '',
                     regions        TEXT NOT NULL DEFAULT '[]',
                     created_at     TEXT NOT NULL DEFAULT ''
+                );
+
+                -- IP 情报缓存：同一 IP 只查一次，多节点共享
+                CREATE TABLE IF NOT EXISTS ip_cache(
+                    ip         TEXT PRIMARY KEY,
+                    provider   TEXT NOT NULL DEFAULT '',
+                    data       TEXT NOT NULL DEFAULT '{}',
+                    created_at INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS test_jobs(
@@ -148,6 +165,13 @@ class DB:
         ("risk_level", "TEXT NOT NULL DEFAULT ''"),
         ("ip_error", "TEXT NOT NULL DEFAULT ''"),
         ("last_probe", "TEXT NOT NULL DEFAULT ''"),
+        ("native", "TEXT NOT NULL DEFAULT ''"),
+        ("ip_reg_cc", "TEXT NOT NULL DEFAULT ''"),
+        ("is_vpn", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_tor", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_relay", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_anycast", "INTEGER NOT NULL DEFAULT 0"),
+        ("ip_sources", "TEXT NOT NULL DEFAULT ''"),
     ]
 
     def _migrate(self, conn) -> None:
@@ -160,6 +184,45 @@ class DB:
                 except sqlite3.OperationalError:
                     pass
         conn.commit()
+
+    # ---------- IP 情报缓存 ----------
+    def cache_get(self, ip: str, max_age: int) -> dict | None:
+        """取未过期的缓存；过期或不存在返回 None。"""
+        row = self.query_one("SELECT data, created_at FROM ip_cache WHERE ip=?", (ip,))
+        if not row:
+            return None
+        if int(time.time()) - int(row["created_at"]) > max_age:
+            return None
+        import json
+        try:
+            return json.loads(row["data"])
+        except (ValueError, TypeError):
+            return None
+
+    def cache_put(self, ip: str, provider: str, data: dict) -> None:
+        import json
+        self.execute(
+            "INSERT INTO ip_cache(ip,provider,data,created_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(ip) DO UPDATE SET provider=excluded.provider, "
+            "data=excluded.data, created_at=excluded.created_at",
+            (ip, provider, json.dumps(data, ensure_ascii=False), int(time.time())))
+
+    def cache_clear(self, older_than: int | None = None) -> int:
+        """清空缓存（可只清过期部分），返回删除条数。"""
+        if older_than is None:
+            n = self.query_one("SELECT COUNT(*) AS c FROM ip_cache")["c"]
+            self.execute("DELETE FROM ip_cache")
+            return n
+        cutoff = int(time.time()) - older_than
+        n = self.query_one("SELECT COUNT(*) AS c FROM ip_cache WHERE created_at < ?",
+                           (cutoff,))["c"]
+        self.execute("DELETE FROM ip_cache WHERE created_at < ?", (cutoff,))
+        return n
+
+    def cache_stats(self) -> dict:
+        row = self.query_one("SELECT COUNT(*) AS total, MIN(created_at) AS oldest "
+                             "FROM ip_cache")
+        return {"total": row["total"] or 0, "oldest": row["oldest"] or 0}
 
     # ---------- settings ----------
     def get_setting(self, key: str):

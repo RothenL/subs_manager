@@ -137,7 +137,7 @@
       <table class="table">
         <thead>
           <tr><th><input type="checkbox" id="sel-all"></th><th>名称</th><th>协议</th>
-              <th>服务器</th><th>IP</th><th>地区</th><th>线路</th><th>风险</th>
+              <th>服务器</th><th>IP</th><th>地区</th><th>类型</th><th>线路</th><th>风险</th>
               <th>延迟</th><th>状态</th><th>来源</th><th>最近测试</th>
               <th>操作</th></tr>
         </thead>
@@ -213,6 +213,27 @@
         <label class="chk"><input type="checkbox" id="s-remove_stale"> 订阅更新时移除已消失节点</label>
       </div>
       <div class="hint">监听地址/端口修改保存后需重启程序生效</div>
+    </div>
+
+    <div class="panel">
+      <h3><span class="mark"></span>IP 情报探测</h3>
+      <div class="grid">
+        <label>数据源
+          <select id="s-probe.provider">
+            <option value="ip-api">ip-api（免费，含机房/代理标记）</option>
+            <option value="ipinfo">ipinfo（widget 免费 / Token 更全）</option>
+            <option value="both">both（两源交叉验证，最准）</option>
+          </select>
+        </label>
+        <label>ipinfo Token（可选）<input id="s-probe.ipinfo_token" type="text" placeholder="留空则用免费 widget 接口"></label>
+        <label class="chk"><input type="checkbox" id="s-probe.use_ip_region"> 用 IP 归属地覆盖名称中的地区</label>
+        <label class="chk"><input type="checkbox" id="s-probe.check_native"> 判定原生/广播 IP（走 RDAP，较慢）</label>
+      </div>
+      <div class="hint">
+        <b>ip-api</b>：免费无需 Key，含机房/代理标记，限速 45 次/分钟。<br>
+        <b>ipinfo</b>：免费 widget 接口含 vpn/tor/relay/hosting 等完整隐私字段，但可能触发 429 限流（失败自动降级）。<br>
+        <b>原生 IP</b>：使用地与注册地一致；<b>广播 IP</b>：不一致。判定需额外查询 RDAP，速度较慢。
+      </div>
     </div>
 
     <div class="panel">

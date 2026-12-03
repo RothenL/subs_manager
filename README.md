@@ -179,19 +179,42 @@ GHCR 对镜像路径强制小写，所以是 `ghcr.io/rothenl/subs_manager`（Gi
 节点名称里的地区经常是**假的**（机场随手命名）。点「🔍 测试详细数据」会对全部节点做一次 IP 情报探测：
 
 1. 域名节点先做 DNS 解析拿到真实 IP
-2. 用 IP 情报源查询归属地、ISP、ASN、机房/代理标记
-3. 按权重算风险分，**并用 IP 归属地覆盖名称猜测的地区**
+2. 用 IP 情报源查询归属地、ISP、ASN、机房/代理标记（多源交叉验证）
+3. 可选判定**原生/广播 IP**（比较使用地与注册地）
+4. 按权重算风险分，**并用 IP 归属地覆盖名称猜测的地区**
+5. 结果写入本地缓存，同 IP 不再重复查询
 
 ### 数据源
 
 在设置中切换 `probe.provider`：
 
-| 数据源 | 需要 Key | 城市级 | 机房/代理标记 | 速率限制 |
-|---|---|---|---|---|
-| `ip-api`（默认） | 否 | ✅ | ✅ | 45 次/分钟（内部限流 40） |
-| `ipinfo` | 可选 | ✅ | 付费版才有 | 基本无限制 |
+| 数据源 | 需要 Key | 隐私字段（机房/VPN/Tor） | 速率限制 |
+|---|---|---|---|
+| `ip-api`（默认） | 否 | ✅ | 45 次/分钟（内部限流 40） |
+| `ipinfo` | 否（widget 免费） | ✅ 含 vpn/tor/relay | 批量易触发 429，失败自动降级 |
+| `both` | — | ✅ | 双源交叉，任一标记即生效 |
 
-`ipinfo` 不填 Token 也能用（走老版 `ipinfo.io/{ip}/json`，含城市与 ASN，但没有机房/代理标记）；填 Token 后自动使用新版 Core 接口，可拿到 `privacy.hosting` / `privacy.proxy`。
+`ipinfo` 走免费的 `ipinfo.io/widget/demo/{ip}` 接口，返回完整隐私字段；填 Token 后自动切换 Core 付费接口。**实测该接口批量查询容易被 429 限流**（无 Retry-After 头），所以默认数据源是 `ip-api`；`ipinfo` 查询失败时自动降级，不影响主流程。
+
+多源合并策略：**风险标记任一为真即视为真**（宁可误报不可漏报），基础信息取字段最全的源。
+
+### 查询缓存
+
+机场节点大量共用同一 IP，逐个查询既慢又浪费配额。缓存机制：
+
+- 同一 IP **只查一次**，结果存 SQLite（`ip_cache` 表），默认有效期 7 天（`probe.cache_hours` 可调）
+- **并发去重**：同一批任务里多个节点指向同一 IP 时，只发一次请求，其余等锁后直接复用
+- **失败不缓存**，下次自动重试
+- 缓存键含数据源与配置项，切换 `provider` 或开关原生判定后不会误用旧结果
+
+实测：5 个节点共用 2 个 IP，首次探测只发 **2 次**请求；再次探测 **0 次**。
+
+### 原生 / 广播 IP
+
+- **原生**：使用地与注册地一致——IP 真实落地在该地区
+- **广播**：使用地与注册地不一致——IP 是从别处广播过来的
+
+注册地数据来自 **RDAP**（各 RIR 官方服务，免费无配额），因每次探测多一次请求，默认关闭，在设置中勾选「判定原生/广播 IP」后开启。
 
 ### 风险分算法
 
@@ -200,14 +223,17 @@ GHCR 对镜像路径强制小写，所以是 `ghcr.io/rothenl/subs_manager`（Gi
 | 因素 | 加分 |
 |---|---|
 | 机房/数据中心 IP | +60 |
-| 代理/VPN/Tor 出口 | +35 |
+| Tor 出口 | +45 |
+| 代理出口 | +35 |
+| VPN | +30 |
+| 中继（relay） | +25 |
 | 移动网络 | +20 |
 | 家宽（基线） | +5 |
 | 云厂商 ASN（AWS/Google/Azure/DO/Vultr 等） | +8~12 |
 
 等级：`<35` 低风险 · `35-69` 中风险 · `≥70` 高风险
 
-数据源不提供机房/代理标记时（如 ipinfo 无 Token），会退化为按 ASN 名称关键词启发式判定，准确性略低。
+数据源不提供隐私字段时，会退化为按 ASN 名称关键词启发式判定，准确性略低。
 
 ### 线路类型判定
 
@@ -223,9 +249,12 @@ Clash 导出会把情报写入每个代理的 `sbm-intel` 字段（sing-box 为 
   sbm-intel:
     ip: 1.1.1.1
     location: 澳大利亚 South Brisbane
+    ip-type: 原生(AU)
     line-type: 机房
     risk-score: 70
     risk: 高风险
+    flags: Anycast
+    sources: ip-api
 ```
 
 mihomo 会忽略未知字段，不影响使用。base64/V2Ray 订阅格式无法携带附加字段，只输出 URI。
@@ -240,7 +269,7 @@ mihomo 会忽略未知字段，不影响使用。base64/V2Ray 订阅格式无法
 ## 测试
 
 ```powershell
-python -m unittest discover -s tests -t .   # 53 用例：URI 解析/往返、YAML、Clash 规则、API 冒烟
+python -m unittest discover -s tests -t .   # 129 用例：URI 解析/往返、YAML、Clash 规则、API 冒烟、多源合并、缓存
 python scripts/smoke_test.py                # 真实起服探测端点（跨平台）
 node --check web/app.js                     # 前端语法检查（可选）
 ```
@@ -297,7 +326,7 @@ GET    /api/regions               地区统计
 POST   /api/test                  {ids?|sub_id?|all} 启动测活
 GET    /api/test/status           测活进度
 POST   /api/probe                 {ids?} 启动 IP 情报探测（空 = 全部节点）
-GET    /api/probe/status          探测进度 {running,total,done,ok,failed}
+GET    /api/probe/status          探测进度 {running,total,done,ok,failed,cached}
 GET/PUT /api/settings             读写设置（含 clash.prepend_rules/append_rules）
 GET    /api/exports               导出配置列表
 POST   /api/exports               {name,target,include_subs,alive_only,name_filter,regions}

@@ -226,7 +226,21 @@ function riskBadge(n) {
   }
   const lvl = n.risk_level === "high" ? "risk-high"
     : n.risk_level === "medium" ? "risk-mid" : "risk-low";
-  return `<span class="badge ${lvl}" title="风险分数（越高越易被风控）">${n.risk_score}</span>`;
+  const flags = [];
+  if (n.is_vpn) flags.push("VPN");
+  if (n.is_tor) flags.push("Tor");
+  if (n.is_anycast) flags.push("Anycast");
+  const tip = `风险分数（越高越易被风控）${flags.length ? " · " + flags.join("/") : ""}`;
+  return `<span class="badge ${lvl}" title="${tip}">${n.risk_score}</span>`;
+}
+
+function nativeBadge(n) {
+  if (!n.native) return '<span class="badge unknown">—</span>';
+  const isNative = n.native === "native";
+  const reg = n.ip_reg_cc ? `(注册地 ${n.ip_reg_cc})` : "";
+  return isNative
+    ? `<span class="badge native-ip" title="使用地与注册地一致 ${reg}">原生</span>`
+    : `<span class="badge broadcast-ip" title="使用地与注册地不一致 ${reg}">广播</span>`;
 }
 
 function renderNodes() {
@@ -246,6 +260,7 @@ function renderNodes() {
       <td title="${esc(n.host)}:${n.port}">${addr}</td>
       <td>${ipCell}</td>
       <td>${n.region ? `${n.flag} ${esc(n.region)}` : "—"}</td>
+      <td>${nativeBadge(n)}</td>
       <td>${lineBadge(n)}</td>
       <td>${riskBadge(n)}</td>
       <td>${latencyBadge(n)}</td>
@@ -349,12 +364,12 @@ function pollProbe() {
     const pct = d.total ? Math.round((d.done / d.total) * 100) : 100;
     $("#probe-bar-fill").style.width = pct + "%";
     $("#probe-bar-text").textContent =
-      `成功 ${d.ok} · 失败 ${d.failed} — ${d.done}/${d.total} · ${pct}%`;
+      `成功 ${d.ok} · 失败 ${d.failed} · 缓存 ${d.cached || 0} — ${d.done}/${d.total} · ${pct}%`;
     if (d.finished && !d.running) {
       clearInterval(timer);
       state.probing = false;
       setTimeout(() => { $("#probe-progress").hidden = true; }, 1500);
-      toast(d.error || `探测完成：成功 ${d.ok} / 失败 ${d.failed}`,
+      toast(d.error || `探测完成：成功 ${d.ok} / 失败 ${d.failed} / 缓存命中 ${d.cached || 0}`,
             d.error ? "err" : "ok");
       loadNodes(true); loadRegions();
     }
@@ -475,6 +490,9 @@ async function loadSettings() {
   settingEl("remove_stale").checked = !!s["remove_stale"];
   settingEl("clash.allow_lan").checked = !!s["clash.allow_lan"];
   settingEl("clash.dns_enable").checked = !!s["clash.dns_enable"];
+  settingEl("probe.provider").value = s["probe.provider"] || "ip-api";
+  settingEl("probe.ipinfo_token").value = s["probe.ipinfo_token"] || "";
+  settingEl("probe.use_ip_region").checked = s["probe.use_ip_region"] !== false;  settingEl("probe.check_native").checked = !!s["probe.check_native"];
 }
 
 async function saveSettings() {
@@ -494,6 +512,10 @@ async function saveSettings() {
   patch["remove_stale"] = settingEl("remove_stale").checked;
   patch["clash.allow_lan"] = settingEl("clash.allow_lan").checked;
   patch["clash.dns_enable"] = settingEl("clash.dns_enable").checked;
+  patch["probe.provider"] = settingEl("probe.provider").value;
+  patch["probe.ipinfo_token"] = settingEl("probe.ipinfo_token").value.trim();
+  patch["probe.use_ip_region"] = settingEl("probe.use_ip_region").checked;
+  patch["probe.check_native"] = settingEl("probe.check_native").checked;
   const d = await api("PUT", "/api/settings", patch);
   if (d) toast("设置已保存（监听地址/端口重启后生效）");
 }

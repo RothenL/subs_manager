@@ -35,10 +35,14 @@ DEFAULT_SETTINGS = {
     # 认证：password_hash 为空表示未设置密码（此时鉴权关闭）
     "auth.username": "admin",
     "auth.password_hash": "",
-    # IP 情报数据源：ip-api（免费无 Key）或 ipinfo（需 Token）
+    # IP 情报数据源：ip-api（免费无 Key）、ipinfo（widget 免费 / 填 Token 走付费接口）、both（交叉验证）
     "probe.provider": "ip-api",
     "probe.ipinfo_token": "",
     "probe.use_ip_region": True,
+    # 是否额外用 RDAP 判定原生/广播 IP（每次多一次请求，较慢）
+    "probe.check_native": False,
+    # IP 情报缓存有效期（小时），0 表示不缓存
+    "probe.cache_hours": 168,
 }
 
 # 默认规则（介于前置规则与后置规则之间，MATCH 恒为最后一条）

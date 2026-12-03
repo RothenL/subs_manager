@@ -306,12 +306,18 @@ def _intel_metadata(node: dict) -> dict:
     lvl_labels = {"low": "低风险", "medium": "中风险", "high": "高风险"}
     type_labels = {"residential": "家宽", "mobile": "移动网络",
                    "hosting": "机房", "proxy": "代理/VPN"}
+    native_labels = {"native": "原生", "broadcast": "广播"}
     meta: dict = {}
     if node.get("ip"):
         meta["ip"] = node["ip"]
     loc = " ".join(x for x in (node.get("ip_country"), node.get("ip_city")) if x)
     if loc:
         meta["location"] = loc
+    # 原生 / 广播
+    nat = native_labels.get(node.get("native") or "")
+    if nat:
+        reg = node.get("ip_reg_cc") or ""
+        meta["ip-type"] = f"{nat}({reg})" if reg else nat
     if node.get("ip_isp"):
         meta["isp"] = node["ip_isp"]
     if node.get("ip_asn"):
@@ -322,6 +328,14 @@ def _intel_metadata(node: dict) -> dict:
     if isinstance(score, int) and score >= 0:
         meta["risk-score"] = score
         meta["risk"] = lvl_labels.get(node.get("risk_level", ""), node.get("risk_level", ""))
+    # 风险因子
+    flags = [label for key, label in
+             (("is_vpn", "VPN"), ("is_tor", "Tor"), ("is_anycast", "Anycast"))
+             if node.get(key)]
+    if flags:
+        meta["flags"] = "/".join(flags)
+    if node.get("ip_sources"):
+        meta["sources"] = node["ip_sources"]
     return meta
 
 
